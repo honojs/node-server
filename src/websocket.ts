@@ -155,14 +155,22 @@ const createUpgradeRequest = (request: IncomingMessage): Request => {
   const protocol = (request.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http'
   const incomingUrl = request.url ?? '/'
   let url: string
-  if (
-    incomingUrl[0] !== '/' &&
-    (incomingUrl.startsWith('http://') || incomingUrl.startsWith('https://'))
-  ) {
-    validateRequestTarget(incomingUrl)
-    url = new URL(incomingUrl).href
-  } else {
-    url = buildUrl(protocol, request.headers.host ?? 'localhost', incomingUrl)
+  try {
+    if (
+      incomingUrl[0] !== '/' &&
+      (incomingUrl.startsWith('http://') || incomingUrl.startsWith('https://'))
+    ) {
+      validateRequestTarget(incomingUrl)
+      url = new URL(incomingUrl).href
+    } else {
+      url = buildUrl(protocol, request.headers.host ?? 'localhost', incomingUrl)
+    }
+  } catch (e) {
+    if (e instanceof RequestError) {
+      throw e
+    } else {
+      throw new RequestError('Invalid URL', { cause: e })
+    }
   }
   const headers = new Headers()
   for (const key in request.headers) {
