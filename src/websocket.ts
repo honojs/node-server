@@ -151,18 +151,26 @@ const rejectUpgradeRequest = (socket: Duplex, status: number, responseHeaders?: 
   )
 }
 
-const createUpgradeRequest = (request: IncomingMessage): Request => {
+const createUpgradeRequest = (request: IncomingMessage, signal: AbortSignal): Request => {
   const protocol = (request.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http'
   const incomingUrl = request.url ?? '/'
   let url: string
-  if (
-    incomingUrl[0] !== '/' &&
-    (incomingUrl.startsWith('http://') || incomingUrl.startsWith('https://'))
-  ) {
-    validateRequestTarget(incomingUrl)
-    url = new URL(incomingUrl).href
-  } else {
-    url = buildUrl(protocol, request.headers.host ?? 'localhost', incomingUrl)
+  try {
+    if (
+      incomingUrl[0] !== '/' &&
+      (incomingUrl.startsWith('http://') || incomingUrl.startsWith('https://'))
+    ) {
+      validateRequestTarget(incomingUrl)
+      url = new URL(incomingUrl).href
+    } else {
+      url = buildUrl(protocol, request.headers.host ?? 'localhost', incomingUrl)
+    }
+  } catch (e) {
+    if (e instanceof RequestError) {
+      throw e
+    } else {
+      throw new RequestError('Invalid URL', { cause: e })
+    }
   }
   const headers = new Headers()
   for (const key in request.headers) {
@@ -174,6 +182,7 @@ const createUpgradeRequest = (request: IncomingMessage): Request => {
   }
   return new Request(url, {
     headers,
+    signal,
   })
 }
 
@@ -230,7 +239,14 @@ export const setupWebSocket = (options: {
     }
 
     // A closed socket leaves its waiter behind while the application handles the request.
-    const reclaimWaiterOnClose = () => rejectWaiter(request)
+    const abortController = new AbortController()
+    let handled = false
+    const reclaimWaiterOnClose = () => {
+      rejectWaiter(request)
+      if (!handled) {
+        abortController.abort()
+      }
+    }
     socket.once('close', reclaimWaiterOnClose)
 
     const env: UpgradeBindings = {
@@ -244,14 +260,16 @@ export const setupWebSocket = (options: {
     let responseHeaders: Headers | undefined
     try {
       const response = (await fetchCallback(
-        createUpgradeRequest(request),
+        createUpgradeRequest(request, abortController.signal),
         env as unknown as Parameters<FetchCallback>[1]
       )) as Response
+      handled = true
       if (response instanceof Response) {
         status = response.status
         responseHeaders = response.headers
       }
     } catch (error) {
+      handled = true
       if (server.listenerCount('upgrade') === 1) {
         rejectUpgradeRequest(socket, error instanceof RequestError ? 400 : 500)
       }
