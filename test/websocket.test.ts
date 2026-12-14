@@ -18,12 +18,16 @@ describe('WebSocket', () => {
   }
 
   // Send a raw request-target: a WebSocket client would normalize backslashes first.
-  const requestUpgrade = (address: AddressInfo, path: string): Promise<string> =>
+  const requestUpgrade = (
+    address: AddressInfo,
+    path: string,
+    host = `127.0.0.1:${address.port}`
+  ): Promise<string> =>
     new Promise((resolve, reject) => {
       const socket = connect(address.port, '127.0.0.1', () => {
         socket.write(
           `GET ${path} HTTP/1.1\r\n` +
-            `Host: 127.0.0.1:${address.port}\r\n` +
+            `Host: ${host}\r\n` +
             'Upgrade: websocket\r\n' +
             'Connection: Upgrade\r\n' +
             'Sec-WebSocket-Version: 13\r\n' +
@@ -91,6 +95,26 @@ describe('WebSocket', () => {
         }
       }
     )
+  })
+
+  it.each([
+    ['/ws', 'exa[mple'],
+    ['http://exa[mple/ws', 'example.com'],
+  ])('should return 400 for an invalid URL (%s with Host %s)', async (path, host) => {
+    const app = new Hono()
+    app.get(
+      '/ws',
+      upgradeWebSocket(() => ({}))
+    )
+    const fetchCallback = vi.spyOn(app, 'fetch')
+    const { server, address } = await startServer(app)
+
+    try {
+      expect(await requestUpgrade(address, path, host)).toBe('HTTP/1.1 400 Bad Request')
+      expect(fetchCallback).not.toHaveBeenCalled()
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 
   it('should still return 500 when the fetch callback throws an unexpected error', async () => {
