@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 import { WebSocket, WebSocketServer } from 'ws'
 import { connect } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -131,16 +132,16 @@ describe('WebSocket', () => {
     }
   })
 
-  describe('socket closed while the application is still running', () => {
-    const upgradeRequest = (port: number) =>
-      'GET /ws HTTP/1.1\r\n' +
-      `Host: 127.0.0.1:${port}\r\n` +
-      'Upgrade: websocket\r\n' +
-      'Connection: Upgrade\r\n' +
-      'Sec-WebSocket-Version: 13\r\n' +
-      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
-      '\r\n'
+  const upgradeRequest = (port: number) =>
+    'GET /ws HTTP/1.1\r\n' +
+    `Host: 127.0.0.1:${port}\r\n` +
+    'Upgrade: websocket\r\n' +
+    'Connection: Upgrade\r\n' +
+    'Sec-WebSocket-Version: 13\r\n' +
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+    '\r\n'
 
+  describe('socket closed while the application is still running', () => {
     const startAppWithAsyncMiddleware = async () => {
       const app = new Hono()
       let handled = 0
@@ -192,6 +193,62 @@ describe('WebSocket', () => {
         ws.close()
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(handled()).toBe(1)
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    })
+  })
+
+  describe('signal of the upgrade request', () => {
+    const startAppRecordingAbort = async (
+      handler: (c: Context, aborted: Promise<void>) => unknown
+    ) => {
+      const app = new Hono()
+      const result = { aborted: false }
+      let markStarted = () => {}
+      const started = new Promise<void>((resolve) => (markStarted = resolve))
+      let markAborted = () => {}
+      const aborted = new Promise<void>((resolve) => (markAborted = resolve))
+      app.get(
+        '/ws',
+        async (c, next) => {
+          c.req.raw.signal.addEventListener('abort', () => {
+            result.aborted = true
+            markAborted()
+          })
+          markStarted()
+          return ((await handler(c, aborted)) as Response | undefined) ?? next()
+        },
+        upgradeWebSocket(() => ({}))
+      )
+      const { server, address } = await startServer(app)
+      return { server, address, result, started, aborted }
+    }
+
+    it('should abort when the client disconnects while the application is running', async () => {
+      const { server, address, started, aborted } = await startAppRecordingAbort(
+        (_c, aborted) => aborted
+      )
+      try {
+        const socket = connect(address.port, '127.0.0.1', () => {
+          socket.write(upgradeRequest(address.port))
+        })
+        await started
+        socket.resetAndDestroy()
+        await aborted
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    })
+
+    it('should not abort when the socket closes after the application responded', async () => {
+      const { server, address, result } = await startAppRecordingAbort((c) =>
+        c.text('forbidden', 403)
+      )
+      try {
+        expect(await requestUpgrade(address, '/ws')).toBe('HTTP/1.1 403 Forbidden')
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(result.aborted).toBe(false)
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }
