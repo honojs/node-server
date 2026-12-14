@@ -146,12 +146,16 @@ export const serveStatic = <E extends Env = any>(
         await options.onNotFound?.(c.req.path, c)
         return next()
       }
+      if (options.rewriteRequestPath) {
+        filename = options.rewriteRequestPath(filename, c)
+        if (/(?:^|\/)\.\.(?:$|\/)|\\/.test(filename)) {
+          await options.onNotFound?.(c.req.path, c)
+          return next()
+        }
+      }
     }
 
-    let path = join(
-      root,
-      !optionPath && options.rewriteRequestPath ? options.rewriteRequestPath(filename, c) : filename
-    )
+    let path = join(root, filename)
 
     let stats = getStats(path)
 

@@ -610,6 +610,44 @@ describe('Serve Static Middleware', () => {
       const res = await requestServer(server, { method: 'GET', path: '/static/foo..bar.txt' })
       expect(res.status).toBe(200)
     })
+
+    it.each(['/../secret.txt', '/static/../../secret.txt', '..', '\\secret.txt', '/static\\..\\x'])(
+      'Should not serve a rewritten path with a dot-dot segment or a backslash - %s',
+      async (rewritten) => {
+        const onNotFound = vi.fn()
+        const app = new Hono()
+        app.use(
+          '/static/*',
+          serveStatic({
+            root: './test/assets/static',
+            rewriteRequestPath: () => rewritten,
+            onNotFound,
+          })
+        )
+        const server = createAdaptorServer(app)
+
+        const res = await requestServer(server, { method: 'GET', path: '/static/plain.txt' })
+
+        expect(res.status).toBe(404)
+        expect(onNotFound).toHaveBeenCalledWith('/static/plain.txt', expect.anything())
+      }
+    )
+
+    it.each(['/static/foo..bar.txt', './.static/plain.txt', '//static//plain.txt'])(
+      'Should serve a rewritten path - %s',
+      async (rewritten) => {
+        const app = new Hono()
+        app.use(
+          '/static/*',
+          serveStatic({ root: './test/assets', rewriteRequestPath: () => rewritten })
+        )
+        const server = createAdaptorServer(app)
+
+        const res = await requestServer(server, { method: 'GET', path: '/static/plain.txt' })
+
+        expect(res.status).toBe(200)
+      }
+    )
   })
 
   describe('Path mismatch security tests', () => {
