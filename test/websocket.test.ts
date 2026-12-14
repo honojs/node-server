@@ -108,16 +108,16 @@ describe('WebSocket', () => {
     }
   })
 
-  describe('socket closed while the application is still running', () => {
-    const upgradeRequest = (port: number) =>
-      'GET /ws HTTP/1.1\r\n' +
-      `Host: 127.0.0.1:${port}\r\n` +
-      'Upgrade: websocket\r\n' +
-      'Connection: Upgrade\r\n' +
-      'Sec-WebSocket-Version: 13\r\n' +
-      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
-      '\r\n'
+  const upgradeRequest = (port: number) =>
+    'GET /ws HTTP/1.1\r\n' +
+    `Host: 127.0.0.1:${port}\r\n` +
+    'Upgrade: websocket\r\n' +
+    'Connection: Upgrade\r\n' +
+    'Sec-WebSocket-Version: 13\r\n' +
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+    '\r\n'
 
+  describe('socket closed while the application is still running', () => {
     const startAppWithAsyncMiddleware = async () => {
       const app = new Hono()
       let handled = 0
@@ -176,47 +176,42 @@ describe('WebSocket', () => {
   })
 
   describe('signal of the upgrade request', () => {
-    const startAppRecordingAbort = async (handler: (c: Context) => Response | undefined) => {
+    const startAppRecordingAbort = async (
+      handler: (c: Context, aborted: Promise<void>) => unknown
+    ) => {
       const app = new Hono()
       const result = { aborted: false }
       let markStarted = () => {}
       const started = new Promise<void>((resolve) => (markStarted = resolve))
+      let markAborted = () => {}
+      const aborted = new Promise<void>((resolve) => (markAborted = resolve))
       app.get(
         '/ws',
         async (c, next) => {
           c.req.raw.signal.addEventListener('abort', () => {
             result.aborted = true
+            markAborted()
           })
           markStarted()
-          await new Promise((resolve) => setTimeout(resolve, 50))
-          return handler(c) ?? next()
+          return ((await handler(c, aborted)) as Response | undefined) ?? next()
         },
         upgradeWebSocket(() => ({}))
       )
       const { server, address } = await startServer(app)
-      return { server, address, result, started }
+      return { server, address, result, started, aborted }
     }
 
     it('should abort when the client disconnects while the application is running', async () => {
-      const { server, address, result, started } = await startAppRecordingAbort(() => undefined)
+      const { server, address, started, aborted } = await startAppRecordingAbort(
+        (_c, aborted) => aborted
+      )
       try {
         const socket = connect(address.port, '127.0.0.1', () => {
-          socket.write(
-            'GET /ws HTTP/1.1\r\n' +
-              `Host: 127.0.0.1:${address.port}\r\n` +
-              'Upgrade: websocket\r\n' +
-              'Connection: Upgrade\r\n' +
-              'Sec-WebSocket-Version: 13\r\n' +
-              'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
-              '\r\n'
-          )
+          socket.write(upgradeRequest(address.port))
         })
-        const closed = new Promise((resolve) => socket.on('close', resolve))
         await started
         socket.resetAndDestroy()
-        await closed
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        expect(result.aborted).toBe(true)
+        await aborted
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }
