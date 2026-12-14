@@ -667,14 +667,8 @@ const requestPrototype: Record<string | symbol, any> = {
   },
 }
 
-// `request.signal` is NOT the signal given to the native Request (`abortControllerKey`).
-// undici keeps the signal passed to `new Request(url, { signal })` alive, strongly, in a
-// FinalizationRegistry until the native Request's own AbortController is collected. A listener on
-// that signal which reaches the request (routers, body parsers and streaming encoders add them and
-// often never remove them) would make the native Request reachable from the registry, so it would
-// never be collected and the request, its IncomingMessage and its body would leak. Exposing a
-// separate signal keeps the registry's one free of user listeners, and `request.signal` still does
-// not create the native Request.
+// A separate signal: undici holds the native Request's signal in a FinalizationRegistry,
+// so user listeners on it would keep the request alive (see #430).
 Object.defineProperty(requestPrototype, 'signal', {
   get() {
     const abortController = (this[signalControllerKey] ||= new AbortController()) as AbortController

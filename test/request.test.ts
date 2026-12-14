@@ -125,15 +125,12 @@ describe('Request', () => {
     })
 
     it('should not retain the request when a listener on request.signal references it', async () => {
-      // undici keeps the signal passed to `new Request(url, { signal })` alive in a FinalizationRegistry
-      // until the native Request's own AbortController is collected. If `request.signal` were that very
-      // signal, any listener reaching the request would keep the native Request (and so the signal)
-      // reachable forever: the request, its IncomingMessage and its body would never be released.
+      // https://github.com/honojs/node-server/issues/430
       const countRequests = () => queryObjects(GlobalRequest, { format: 'count' }) as number
       const settle = async () => {
         for (let i = 0; i < 5; i++) {
           await new Promise((resolve) => setImmediate(resolve))
-          // queryObjects() collects garbage first, which lets the FinalizationRegistry callbacks run
+          // queryObjects() runs GC first
           countRequests()
         }
       }
@@ -148,9 +145,9 @@ describe('Request', () => {
           headers: { host: 'localhost' },
           rawHeaders: ['host', 'localhost'],
         } as IncomingMessage)
-        // a router, a body parser or a streaming encoder that never removes its listener
+        // a listener that is never removed
         req.signal.addEventListener('abort', () => req.url)
-        // creates the native Request, which the adapter builds with its own signal
+        // creates the native Request
         await req.arrayBuffer()
       }
       await settle()
@@ -186,7 +183,7 @@ describe('Request', () => {
       const signal = req.signal
       const onAbort = vi.fn()
       signal.addEventListener('abort', onAbort)
-      const native = req.clone() // creates the native Request, built with the internal signal
+      const native = req.clone() // creates the native Request
 
       req[abortRequest]('Client connection prematurely closed.')
 
