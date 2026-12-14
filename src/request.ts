@@ -264,6 +264,7 @@ const urlKey = Symbol('urlKey')
 const methodKey = Symbol('methodKey')
 const headersKey = Symbol('headersKey')
 export const abortControllerKey = Symbol('abortControllerKey')
+const signalControllerKey = Symbol('signalControllerKey')
 export const getAbortController = Symbol('getAbortController')
 export const abortRequest = Symbol('abortRequest')
 const bodyBufferKey = Symbol('bodyBuffer')
@@ -578,9 +579,12 @@ const requestPrototype: Record<string | symbol, any> = {
     if (this[abortReasonKey] === undefined) {
       this[abortReasonKey] = reason
     }
-    const abortController = this[abortControllerKey] as AbortController | undefined
-    if (abortController && !abortController.signal.aborted) {
-      abortController.abort(reason)
+    // `abortControllerKey` belongs to the native Request, `signalControllerKey` to `request.signal`
+    for (const key of [abortControllerKey, signalControllerKey]) {
+      const abortController = this[key] as AbortController | undefined
+      if (abortController && !abortController.signal.aborted) {
+        abortController.abort(reason)
+      }
     }
   },
 
@@ -663,9 +667,15 @@ const requestPrototype: Record<string | symbol, any> = {
   },
 }
 
+// A separate signal: undici holds the native Request's signal in a FinalizationRegistry,
+// so user listeners on it would keep the request alive (see #430).
 Object.defineProperty(requestPrototype, 'signal', {
   get() {
-    return this[getAbortController]().signal
+    const abortController = (this[signalControllerKey] ||= new AbortController()) as AbortController
+    if (this[abortReasonKey] !== undefined && !abortController.signal.aborted) {
+      abortController.abort(this[abortReasonKey])
+    }
+    return abortController.signal
   },
 })
 ;[
