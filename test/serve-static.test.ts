@@ -12,6 +12,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { GlobalRequest } from './../src/request'
+import { GlobalResponse } from './../src/response'
+import type { ServeStaticOptions } from './../src/serve-static'
 import { serveStatic } from './../src/serve-static'
 import { createAdaptorServer } from './../src/server'
 import { requestServer } from './helpers/request'
@@ -906,5 +909,238 @@ describe('Serve Static Middleware with wrong path', () => {
     expect(logSpy).toHaveBeenCalledWith(
       "serveStatic: root path './public' is not found, are you sure it's correct?"
     )
+  })
+})
+
+describe('Serve Static Middleware - onFound with native and lightweight Response', () => {
+  let prevRequest: typeof global.Request
+  let prevResponse: typeof global.Response
+
+  beforeEach(() => {
+    prevRequest = global.Request
+    prevResponse = global.Response
+    Object.defineProperty(global, 'Request', {
+      value: GlobalRequest,
+      writable: true,
+    })
+    Object.defineProperty(global, 'Response', {
+      value: GlobalResponse,
+      writable: true,
+    })
+    vi.mocked(createReadStream).mockClear()
+  })
+
+  afterEach(() => {
+    Object.defineProperty(global, 'Request', {
+      value: prevRequest,
+      writable: true,
+    })
+    Object.defineProperty(global, 'Response', {
+      value: prevResponse,
+      writable: true,
+    })
+  })
+
+  const createTestApp = (onFound: NonNullable<ServeStaticOptions['onFound']>) => {
+    const app = new Hono()
+    app.use(
+      '/static/*',
+      serveStatic({
+        root: './test/assets',
+        onFound,
+      })
+    )
+    return app
+  }
+
+  describe('app.request() (native Response)', () => {
+    it('Should include headers added and overridden in onFound for GET 200', async () => {
+      expect(global.Response).toBe(GlobalResponse)
+      const app = createTestApp((filePath, c) => {
+        c.header('Cache-Control', 'public, max-age=3600')
+        c.header('X-Custom', `Found: ${filePath}`)
+        c.header('Content-Type', 'text/custom; charset=utf-8')
+      })
+
+      const res = await app.request('/static/plain.txt')
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
+      expect(res.headers.get('x-custom')).toMatch(
+        /Found: test[\/\\]assets[\/\\]static[\/\\]plain\.txt$/
+      )
+      expect(res.headers.get('content-type')).toBe('text/custom; charset=utf-8')
+      expect(res.headers.get('content-length')).toBe('17')
+      expect(res.headers.get('last-modified')).not.toBeNull()
+      expect(await res.text()).toBe('This is plain.txt')
+    })
+
+    it('Should include headers added and overridden in onFound for HEAD 200', async () => {
+      expect(global.Response).toBe(GlobalResponse)
+      const app = createTestApp((_filePath, c) => {
+        c.header('Cache-Control', 'public, max-age=3600')
+        c.header('Content-Type', 'text/custom')
+      })
+
+      const res = await app.request('/static/plain.txt', { method: 'HEAD' })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
+      expect(res.headers.get('content-type')).toBe('text/custom')
+      expect(res.headers.get('content-length')).toBe('17')
+      expect(res.body).toBeNull()
+    })
+
+    it('Should include headers added and overridden in onFound for Range 206', async () => {
+      expect(global.Response).toBe(GlobalResponse)
+      const app = createTestApp((_filePath, c) => {
+        c.header('Cache-Control', 'public, max-age=3600')
+        c.header('Content-Type', 'text/custom')
+      })
+
+      const res = await app.request('/static/plain.txt', {
+        headers: { range: 'bytes=0-9' },
+      })
+      expect(res.status).toBe(206)
+      expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
+      expect(res.headers.get('content-type')).toBe('text/custom')
+      expect(res.headers.get('accept-ranges')).toBe('bytes')
+      expect(res.headers.get('content-range')).toBe('bytes 0-9/17')
+      expect(res.headers.get('content-length')).toBe('10')
+      expect(await res.text()).toBe('This is pl')
+    })
+
+    it('Should include headers added and overridden in onFound for Range 416', async () => {
+      expect(global.Response).toBe(GlobalResponse)
+      const onFound = vi.fn((_filePath, c) => {
+        c.header('Cache-Control', 'no-store')
+        c.header('Content-Type', 'text/custom')
+      })
+      const app = createTestApp(onFound)
+
+      const res = await app.request('/static/plain.txt', {
+        headers: { range: 'bytes=100-200' },
+      })
+      expect(onFound).toHaveBeenCalledOnce()
+      expect(res.status).toBe(416)
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      expect(res.headers.get('content-type')).toBe('text/custom')
+      expect(res.headers.get('accept-ranges')).toBe('bytes')
+      expect(res.headers.get('content-range')).toBe('bytes */17')
+    })
+
+    it.each<{
+      label: string
+      method: string
+      headers?: Record<string, string>
+      expectedStatus: number
+      expectedBody: string | null
+    }>([
+      { label: 'GET 200', method: 'GET', expectedStatus: 200, expectedBody: 'This is plain.txt' },
+      { label: 'HEAD 200', method: 'HEAD', expectedStatus: 200, expectedBody: null },
+      {
+        label: 'Range 206',
+        method: 'GET',
+        headers: { range: 'bytes=0-9' },
+        expectedStatus: 206,
+        expectedBody: 'This is pl',
+      },
+      {
+        label: 'Range 416',
+        method: 'GET',
+        headers: { range: 'bytes=100-200' },
+        expectedStatus: 416,
+        expectedBody: null,
+      },
+    ])(
+      'Should await async onFound before building Response for $label',
+      async ({ method, headers, expectedStatus, expectedBody }) => {
+        expect(global.Response).toBe(GlobalResponse)
+        const app = createTestApp(async (_filePath, c) => {
+          await Promise.resolve()
+          c.header('X-Async-Header', 'applied')
+        })
+
+        const res = await app.request('/static/plain.txt', { method, headers })
+        expect(res.status).toBe(expectedStatus)
+        expect(res.headers.get('x-async-header')).toBe('applied')
+        if (expectedBody === null) {
+          expect(res.body).toBeNull()
+        } else {
+          expect(await res.text()).toBe(expectedBody)
+        }
+      }
+    )
+
+    it.each<{ label: string; method: string; headers?: Record<string, string> }>([
+      { label: 'GET 200', method: 'GET' },
+      { label: 'HEAD 200', method: 'HEAD' },
+      { label: 'Range 206', method: 'GET', headers: { range: 'bytes=0-9' } },
+      { label: 'Range 416', method: 'GET', headers: { range: 'bytes=100-200' } },
+    ])('Should allow status override in onFound for $label', async ({ method, headers }) => {
+      expect(global.Response).toBe(GlobalResponse)
+      const app = createTestApp((_filePath, c) => {
+        c.header('X-Status-Override', 'yes')
+        c.status(201)
+      })
+
+      const res = await app.request('/static/plain.txt', { method, headers })
+      expect(res.status).toBe(201)
+      expect(res.headers.get('x-status-override')).toBe('yes')
+    })
+
+    it.each<{ label: string; headers?: Record<string, string> }>([
+      { label: 'GET 200' },
+      { label: 'Range 206', headers: { range: 'bytes=0-9' } },
+    ])('Should not open a read stream when onFound throws for $label', async ({ headers }) => {
+      expect(global.Response).toBe(GlobalResponse)
+      const app = createTestApp(() => {
+        throw new Error('onFound failed')
+      })
+      app.onError((err, c) => c.text(err.message, 500))
+
+      const res = await app.request('/static/plain.txt', { headers })
+      expect(res.status).toBe(500)
+      expect(await res.text()).toBe('onFound failed')
+      expect(createReadStream).not.toHaveBeenCalled()
+    })
+  })
+
+  describe.each([
+    { overrideGlobalObjects: false, label: 'overrideGlobalObjects: false (native Response)' },
+    { overrideGlobalObjects: true, label: 'overrideGlobalObjects: true (lightweight Response)' },
+  ])('createAdaptorServer with $label', ({ overrideGlobalObjects }) => {
+    it.each([
+      { label: 'GET 200', method: 'GET', headers: {}, expectedStatus: 200 },
+      { label: 'HEAD 200', method: 'HEAD', headers: {}, expectedStatus: 200 },
+      {
+        label: 'Range 206',
+        method: 'GET',
+        headers: { range: 'bytes=0-9' },
+        expectedStatus: 206,
+      },
+      {
+        label: 'Range 416',
+        method: 'GET',
+        headers: { range: 'bytes=100-200' },
+        expectedStatus: 416,
+      },
+    ])('Should include onFound headers for $label', async ({ method, headers, expectedStatus }) => {
+      const app = createTestApp((_filePath, c) => {
+        c.header('Cache-Control', 'public, max-age=3600')
+        c.header('Content-Type', 'text/custom')
+      })
+      const adaptorServer = createAdaptorServer({
+        fetch: app.fetch,
+        overrideGlobalObjects,
+      })
+
+      const res = await requestServer(adaptorServer, {
+        method,
+        path: '/static/plain.txt',
+        headers,
+      })
+      expect(res.status).toBe(expectedStatus)
+      expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
+      expect(res.headers.get('content-type')).toBe('text/custom')
+    })
   })
 })

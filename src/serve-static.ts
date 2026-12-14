@@ -201,7 +201,6 @@ export const serveStatic = <E extends Env = any>(
       }
     }
 
-    let result
     const size = stats.size
     const range = c.req.header('range') || ''
     c.header('Last-Modified', stats.mtime.toUTCString())
@@ -209,10 +208,13 @@ export const serveStatic = <E extends Env = any>(
     if (c.req.method === 'HEAD') {
       c.header('Content-Length', size.toString())
       c.status(200)
-      result = c.body(null)
+      await options.onFound?.(path, c)
+      return c.body(null)
     } else if (!range) {
       c.header('Content-Length', size.toString())
-      result = c.body(createStreamBody(createReadStream(path)), 200)
+      c.status(200)
+      await options.onFound?.(path, c)
+      return c.body(createStreamBody(createReadStream(path)))
     } else {
       c.header('Accept-Ranges', 'bytes')
 
@@ -226,20 +228,19 @@ export const serveStatic = <E extends Env = any>(
 
       if (!resolvedRange) {
         c.header('Content-Range', `bytes */${size}`)
-        result = c.body(null, 416)
+        c.status(416)
+        await options.onFound?.(path, c)
+        return c.body(null)
       } else {
         const { start, end } = resolvedRange
         const chunkSize = end - start + 1
-        const stream = createReadStream(path, { start, end })
 
         c.header('Content-Length', chunkSize.toString())
         c.header('Content-Range', `bytes ${start}-${end}/${size}`)
-
-        result = c.body(createStreamBody(stream), 206)
+        c.status(206)
+        await options.onFound?.(path, c)
+        return c.body(createStreamBody(createReadStream(path, { start, end })))
       }
     }
-
-    await options.onFound?.(path, c)
-    return result
   }
 }
