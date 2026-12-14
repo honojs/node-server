@@ -166,8 +166,9 @@ const handleResponseError = (e: unknown, outgoing: ServerResponse | Http2ServerR
         ;(outgoing as Http1ResponseWithContentLength)._contentLength = null
       }
       outgoing.writeHead(500, { 'Content-Type': 'text/plain' })
+      outgoing.end(`Error: ${err.message}`)
     }
-    outgoing.end(`Error: ${err.message}`)
+    // Once the headers are out, ending the response would tell the client the body is complete.
     outgoing.destroy(err)
   }
 }

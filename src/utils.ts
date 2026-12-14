@@ -34,9 +34,8 @@ export function writeFromReadableStreamDefaultReader(
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function handleStreamError(error: any) {
-    if (error) {
-      writable.destroy(error)
-    }
+    // A stream can error with no reason (e.g. `controller.error()`); the response is still incomplete.
+    writable.destroy(error || new Error('The response body stream errored'))
   }
 
   function onDrain() {
