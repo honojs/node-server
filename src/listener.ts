@@ -30,6 +30,7 @@ type OutgoingHasOutgoingEnded = Http2ServerResponse & {
 }
 type IncomingHasDrainState = (IncomingMessage | Http2ServerRequest) & {
   [incomingDraining]?: boolean
+  _dumped?: boolean
 }
 type Http1ResponseWithContentLength = ServerResponse & {
   _contentLength: number | null
@@ -102,6 +103,10 @@ const drainIncoming = (incoming: IncomingMessage | Http2ServerRequest): void => 
     }
   }
 
+  // Node's resOnFinish() calls req._dump() before our finish/close listener runs,
+  // which sets _dumped = true and causes the HTTP parser to drop body chunks
+  // before emitting 'data' on incoming. Reset it so onData enforces MAX_DRAIN_BYTES.
+  incomingWithDrainState._dumped = false
   incoming.removeAllListeners('data')
   incoming.on('data', onData)
   incoming.on('end', cleanup)

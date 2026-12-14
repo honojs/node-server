@@ -908,7 +908,7 @@ describe('lingering close for early responses (large uploads and drain bounds)',
   }, 15000)
 
   it('Should force-close socket when drained bytes exceed MAX_DRAIN_BYTES (64 MiB)', async () => {
-    // 96 MiB paced at ~50 MiB/s (1 MiB every 20ms) crosses 64 MiB around 1.3s and hits the 500ms interval check at ~1.5s
+    // 96 MiB paced at ~50 MiB/s (1 MiB every 20ms) crosses MAX_DRAIN_BYTES (64 MiB) around 1.3s
     const totalBytes = 96 * MB
 
     const result = await new Promise<{
@@ -948,11 +948,11 @@ describe('lingering close for early responses (large uploads and drain bounds)',
         )
 
         let remaining = totalBytes
+        let burst = 0
         const sendNext = () => {
           if (settled || socket.destroyed) {
             return
           }
-          let burst = 0
           while (remaining > 0 && burst < 16) {
             const size = Math.min(CHUNK_SIZE, remaining)
             const slice = size === CHUNK_SIZE ? CHUNK_BUF : CHUNK_BUF.subarray(0, size)
@@ -967,11 +967,19 @@ describe('lingering close for early responses (large uploads and drain bounds)',
               bytesAcked += size
             })
             if (!ok) {
-              socket.once('drain', sendNext)
+              if (burst >= 16 && remaining > 0) {
+                burst = 0
+                socket.once('drain', () => {
+                  startTimer = setTimeout(sendNext, 20)
+                })
+              } else {
+                socket.once('drain', sendNext)
+              }
               return
             }
           }
           if (remaining > 0) {
+            burst = 0
             startTimer = setTimeout(sendNext, 20)
             return
           }
