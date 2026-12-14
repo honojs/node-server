@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 import { WebSocket, WebSocketServer } from 'ws'
 import { connect } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -168,6 +169,64 @@ describe('WebSocket', () => {
         ws.close()
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(handled()).toBe(1)
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    })
+  })
+
+  describe('signal of the upgrade request', () => {
+    const startAppRecordingAbort = async (handler: (c: Context) => Response | undefined) => {
+      const app = new Hono()
+      const result = { aborted: false }
+      app.get(
+        '/ws',
+        async (c, next) => {
+          c.req.raw.signal.addEventListener('abort', () => {
+            result.aborted = true
+          })
+          await new Promise((resolve) => setTimeout(resolve, 50))
+          return handler(c) ?? next()
+        },
+        upgradeWebSocket(() => ({}))
+      )
+      const { server, address } = await startServer(app)
+      return { server, address, result }
+    }
+
+    it('should abort when the client disconnects while the application is running', async () => {
+      const { server, address, result } = await startAppRecordingAbort(() => undefined)
+      try {
+        await new Promise<void>((resolve) => {
+          const socket = connect(address.port, '127.0.0.1', () => {
+            socket.write(
+              'GET /ws HTTP/1.1\r\n' +
+                `Host: 127.0.0.1:${address.port}\r\n` +
+                'Upgrade: websocket\r\n' +
+                'Connection: Upgrade\r\n' +
+                'Sec-WebSocket-Version: 13\r\n' +
+                'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+                '\r\n',
+              () => socket.resetAndDestroy()
+            )
+          })
+          socket.on('close', () => resolve())
+        })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        expect(result.aborted).toBe(true)
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    })
+
+    it('should not abort when the socket closes after the application responded', async () => {
+      const { server, address, result } = await startAppRecordingAbort((c) =>
+        c.text('forbidden', 403)
+      )
+      try {
+        expect(await requestUpgrade(address, '/ws')).toBe('HTTP/1.1 403 Forbidden')
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(result.aborted).toBe(false)
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }

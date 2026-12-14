@@ -152,7 +152,7 @@ const rejectUpgradeRequest = (socket: Duplex, status: number, responseHeaders?: 
   )
 }
 
-const createUpgradeRequest = (request: IncomingMessage): Request => {
+const createUpgradeRequest = (request: IncomingMessage, signal: AbortSignal): Request => {
   const protocol = (request.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http'
   const incomingUrl = request.url ?? '/'
   let url: string
@@ -168,6 +168,7 @@ const createUpgradeRequest = (request: IncomingMessage): Request => {
   const headers = newHeadersFromIncoming(request)
   return new Request(url, {
     headers,
+    signal,
   })
 }
 
@@ -224,7 +225,14 @@ export const setupWebSocket = (options: {
     }
 
     // A closed socket leaves its waiter behind while the application handles the request.
-    const reclaimWaiterOnClose = () => rejectWaiter(request)
+    const abortController = new AbortController()
+    let handled = false
+    const reclaimWaiterOnClose = () => {
+      rejectWaiter(request)
+      if (!handled) {
+        abortController.abort()
+      }
+    }
     socket.once('close', reclaimWaiterOnClose)
 
     const env: UpgradeBindings = {
@@ -238,7 +246,7 @@ export const setupWebSocket = (options: {
     let responseHeaders: Headers | undefined
     try {
       const response = (await fetchCallback(
-        createUpgradeRequest(request),
+        createUpgradeRequest(request, abortController.signal),
         env as unknown as Parameters<FetchCallback>[1]
       )) as Response
       if (response instanceof Response) {
@@ -250,6 +258,8 @@ export const setupWebSocket = (options: {
         rejectUpgradeRequest(socket, error instanceof RequestError ? 400 : 500)
       }
       return
+    } finally {
+      handled = true
     }
 
     if (socket.destroyed) {
