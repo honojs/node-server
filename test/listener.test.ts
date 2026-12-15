@@ -251,7 +251,7 @@ describe('Response body errors - native Response', () => {
           if (path === '/after-chunk') {
             controller.enqueue(new TextEncoder().encode('partial'))
           }
-          controller.error(new Error('failed'))
+          controller.error(new Error('internal detail'))
         },
       })
     )
@@ -269,11 +269,13 @@ describe('Response body errors - native Response', () => {
   it('Should not send a complete empty 200 when the body fails before its first chunk', async () => {
     const res = await requestServer(server, { method: 'GET', path: '/' })
     expect(res.status).toBe(500)
+    expect(await res.text()).toBe('Internal Server Error')
   })
 
   it('Should not send a complete partial 200 when the body fails during the early read', async () => {
     const res = await requestServer(server, { method: 'GET', path: '/after-chunk' })
     expect(res.status).toBe(500)
+    expect(await res.text()).toBe('Internal Server Error')
   })
 })
 
