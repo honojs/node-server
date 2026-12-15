@@ -128,8 +128,9 @@ export const serveStatic = <E extends Env = any>(
       }
     }
 
+    // Without a root, a path from the request is relative to the working directory, not to `/`.
     let path = join(
-      root,
+      root || (optionPath ? '' : '.'),
       !optionPath && options.rewriteRequestPath ? options.rewriteRequestPath(filename, c) : filename
     )
 
