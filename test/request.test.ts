@@ -357,6 +357,39 @@ describe('Request', () => {
         }).toThrow(RequestError)
       })
     })
+
+    it.each([
+      '/public/%2e%2e/admin/secret',
+      '/public/%2E%2E/admin/secret',
+      '/public/.%2e/admin/secret',
+      '/public/%2e./admin/secret',
+      '/%2e%2e/admin/secret',
+      '/foo/%2e/bar',
+      '/foo/%2e%2e?q=1',
+      'http://localhost/public/%2e%2e/admin/secret',
+    ])('Should throw error if the request path contains an encoded dot segment: %s', (url) => {
+      expect(() => {
+        newRequest({
+          headers: {
+            host: 'localhost',
+          },
+          url,
+        } as IncomingMessage)
+      }).toThrow(RequestError)
+    })
+
+    it.each(['/foo/%2e%2e%2e/bar', '/foo/a%2e%2e/bar', '/foo?q=/%2e%2e/bar', '/foo%2ebar'])(
+      'Should keep encoded dots that are not a dot segment: %s',
+      (url) => {
+        const req = newRequest({
+          headers: {
+            host: 'localhost',
+          },
+          url,
+        } as IncomingMessage)
+        expect(req.url).toBe(new URL(url, 'http://localhost').href)
+      }
+    )
   })
 
   describe('GlobalRequest', () => {

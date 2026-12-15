@@ -19,13 +19,18 @@ export class RequestError extends Error {
   }
 }
 
+// Percent-encoded dot segments: %2e, %2e%2e, .%2e or %2e. followed by / ? # or end-of-string
+const reEncodedDotSegment = /\/(?:%2e(?:\.|%2e)?|\.%2e)(?=[/?#]|$)/i
+
 const validateRequestTarget = (target: string): void => {
+  const query = target.indexOf('?')
   const backslash = target.indexOf('\\')
-  if (backslash !== -1) {
-    const query = target.indexOf('?')
-    if (query === -1 || backslash < query) {
-      throw new RequestError('Backslash in request path')
-    }
+  if (backslash !== -1 && (query === -1 || backslash < query)) {
+    throw new RequestError('Backslash in request path')
+  }
+  const path = query === -1 ? target : target.slice(0, query)
+  if (path.includes('%') && reEncodedDotSegment.test(path)) {
+    throw new RequestError('Encoded dot segment in request path')
   }
 }
 
