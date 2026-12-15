@@ -215,7 +215,11 @@ export const serveStatic = <E extends Env = any>(
       c.header('Content-Length', size.toString())
       c.status(200)
       await options.onFound?.(path, c)
-      return c.body(createStreamBody(createReadStream(path)))
+      if (size === 0) {
+        return c.body(null)
+      }
+      // Stop at the size sent as Content-Length, even if the file grows while it is read.
+      return c.body(createStreamBody(createReadStream(path, { end: size - 1 })))
     } else {
       c.header('Accept-Ranges', 'bytes')
 
