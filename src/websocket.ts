@@ -259,6 +259,8 @@ export const setupWebSocket = (options: {
       if (response instanceof Response) {
         status = response.status
         responseHeaders = response.headers
+        // The body is never sent on an upgrade, so release what it holds, such as an open file.
+        response.body?.cancel().catch(() => {})
       }
     } catch (error) {
       if (server.listenerCount('upgrade') === 1) {

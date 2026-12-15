@@ -405,6 +405,25 @@ describe('WebSocket', () => {
     }
   })
 
+  it('should cancel the body of a response that is not an upgrade', async () => {
+    const cancel = vi.fn()
+    const app = new Hono()
+    // such as a file stream from serveStatic
+    app.get('/file', () => new Response(new ReadableStream({ cancel })))
+
+    const { server, address } = await startServer(app)
+
+    try {
+      expect(await requestUpgrade(address, '/file')).toBe('HTTP/1.1 200 OK')
+      for (let i = 0; i < 20 && cancel.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(cancel).toHaveBeenCalledTimes(1)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
   it('should forward response headers set by middleware on a successful upgrade', async () => {
     const app = new Hono()
 
