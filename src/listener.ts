@@ -502,7 +502,7 @@ export const getRequestListener = (
             }
           })
         }
-        return responseViaCache(res, outgoing)
+        return await responseViaCache(res, outgoing)
       }
       ensureCloseHandler()
     } catch (e: unknown) {
