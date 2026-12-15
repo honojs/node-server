@@ -29,6 +29,28 @@ describe('buildUrl', () => {
       })
 
       it.each([
+        '/public/%2e%2e/admin/secret',
+        '/public/%2E%2E/admin/secret',
+        '/public/.%2e/admin/secret',
+        '/public/%2e./admin/secret',
+        '/public/./%2e%2e/admin/secret',
+        '/%2e%2e/admin/secret',
+        '/foo/%2e/bar',
+        '/foo/%2e%2e',
+        '/foo/%2e%2e?q=1',
+        '/static/%2e%2e/foo.txt',
+      ])('should reject an encoded dot segment in the path: %s', (path) => {
+        expect(() => buildUrl('http', host, path)).toThrow(RequestError)
+      })
+
+      it.each(['/foo/%2e%2e%2e/bar', '/foo/a%2e%2e/bar', '/foo?q=/%2e%2e/bar', '/foo%2ebar'])(
+        'should preserve encoded dots that are not a dot segment: %s',
+        (path) => {
+          expect(buildUrl('http', host, path)).toBe(new URL(path, `http://${host}`).href)
+        }
+      )
+
+      it.each([
         '/admin%5Csecret',
         '/public%5c..%5cadmin/secret',
         '/public?q=\\admin\\secret',
@@ -61,7 +83,6 @@ describe('buildUrl', () => {
       ['https', 'localhost', '/foo/bar/baz'],
       ['https', 'localhost', '/foo_bar'],
       ['https', 'localhost', '/foo//bar'],
-      ['https', 'localhost', '/static/%2e%2e/foo.txt'],
       ['https', 'localhost', '/..'],
       ['https', 'localhost', '/foo/.'],
       ['https', 'localhost', '/foo/bar/..'],
@@ -71,11 +92,9 @@ describe('buildUrl', () => {
       ['https', 'localhost', '/./foo.txt'],
       ['https', 'localhost', '/foo/../bar.txt'],
       ['https', 'localhost', '/a/./b/../c?q=%2E%2E#hash'],
-      ['https', 'localhost', '/foo/%2E/bar/../baz'],
       ['https', 'localhost', '/hello%20world'],
       ['https', 'localhost', '/foo%23bar'],
       ['https', 'localhost', '/foo"bar'],
-      ['https', 'localhost', '/%2e%2E/foo'],
       ['https', 'localhost', '/caf%C3%A9'],
       ['https', 'localhost', '/foo%2fbar/..//baz'],
       ['https', 'localhost', '/foo?q=../bar'],
