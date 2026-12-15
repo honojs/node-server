@@ -81,6 +81,25 @@ describe('Invalid request', () => {
   })
 })
 
+describe('Invalid response header value', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it.each([
+    ['sync', () => new LightweightResponse('ok', { headers: { 'x-name': 'a\x01b' } })],
+    ['async', async () => new LightweightResponse('ok', { headers: { 'x-name': 'a\x01b' } })],
+  ])('Should return a 500 for a %s response', async (_, fetchCallback) => {
+    const server = createServer(getRequestListener(fetchCallback))
+    const res = await request(server).get('/')
+    expect(res.status).toBe(500)
+  })
+})
+
 describe('Error handling - sync fetchCallback', () => {
   const fetchCallback = jest.fn(() => {
     throw new Error('thrown error')

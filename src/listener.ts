@@ -371,7 +371,7 @@ export const getRequestListener = (
         | Promise<Response>
       if (cacheKey in res) {
         // synchronous, cacheable response
-        return responseViaCache(res as Response, outgoing)
+        return await responseViaCache(res as Response, outgoing)
       }
     } catch (e: unknown) {
       if (!res) {
