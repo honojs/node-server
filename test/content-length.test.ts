@@ -233,7 +233,7 @@ describe('automatic Content-Length compatibility', () => {
       const head = raw.slice(0, separator)
       const body = raw.slice(separator + 4)
       expect(head).toMatch(/^HTTP\/1\.1 500 /)
-      expect(body).toContain('Error: ')
+      expect(body).toContain('Internal Server Error')
       const contentLength = head.match(/^content-length: (\d+)$/im)?.[1]
       if (contentLength !== undefined) {
         expect(Number(contentLength)).toBe(Buffer.byteLength(body, 'latin1'))

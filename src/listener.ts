@@ -166,9 +166,9 @@ const handleResponseError = (e: unknown, outgoing: ServerResponse | Http2ServerR
         ;(outgoing as Http1ResponseWithContentLength)._contentLength = null
       }
       outgoing.writeHead(500, { 'Content-Type': 'text/plain' })
-      outgoing.end(`Error: ${err.message}`)
+      // The error may carry internal details, so it stays in the log above.
+      outgoing.end('Internal Server Error')
     }
-    // Once the headers are out, ending the response would tell the client the body is complete.
     outgoing.destroy(err)
   }
 }
@@ -503,7 +503,7 @@ export const getRequestListener = (
             }
           })
         }
-        return responseViaCache(res, outgoing)
+        return await responseViaCache(res, outgoing)
       }
       ensureCloseHandler()
     } catch (e: unknown) {

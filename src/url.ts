@@ -11,15 +11,20 @@ const reDotSegment = /\/\.\.?(?:[/?#]|$)/
 // Host validation: a-z 0-9 . - _ with optional port 1000-59999
 const reValidHost = /^[a-z0-9._-]+(?::(?:[1-5]\d{3,4}|[6-9]\d{3}))?$/
 
-// Reject backslashes before WHATWG URL parsing can turn them into path separators.
+// Percent-encoded dot segments: %2e, %2e%2e, .%2e or %2e. followed by / ? # or end-of-string
+const reEncodedDotSegment = /\/(?:%2e(?:\.|%2e)?|\.%2e)(?=[/?#]|$)/i
+
+// Reject what WHATWG URL parsing would turn into path separators or dot segments.
 // Query backslashes and percent-encoded backslashes do not change the path.
 export const validateRequestTarget = (target: string): void => {
+  const query = target.indexOf('?')
   const backslash = target.indexOf('\\')
-  if (backslash !== -1) {
-    const query = target.indexOf('?')
-    if (query === -1 || backslash < query) {
-      throw new RequestError('Backslash in request path')
-    }
+  if (backslash !== -1 && (query === -1 || backslash < query)) {
+    throw new RequestError('Backslash in request path')
+  }
+  const path = query === -1 ? target : target.slice(0, query)
+  if (path.includes('%') && reEncodedDotSegment.test(path)) {
+    throw new RequestError('Encoded dot segment in request path')
   }
 }
 
@@ -31,10 +36,7 @@ export const buildUrl = (scheme: string, host: string, incomingUrl: string) => {
     const urlObj = new URL(url)
 
     // if suspicious, check by host. host header sometimes contains port.
-    if (
-      urlObj.hostname.length !== host.length &&
-      urlObj.hostname !== (host.includes(':') ? host.replace(/:\d+$/, '') : host).toLowerCase()
-    ) {
+    if (urlObj.hostname !== (host.includes(':') ? host.replace(/:\d+$/, '') : host).toLowerCase()) {
       throw new RequestError('Invalid host header')
     }
     return urlObj.href

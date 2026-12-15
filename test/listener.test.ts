@@ -251,7 +251,7 @@ describe('Response body errors - native Response', () => {
           if (path === '/after-chunk') {
             controller.enqueue(new TextEncoder().encode('partial'))
           }
-          controller.error(new Error('failed'))
+          controller.error(new Error('internal detail'))
         },
       })
     )
@@ -269,11 +269,13 @@ describe('Response body errors - native Response', () => {
   it('Should not send a complete empty 200 when the body fails before its first chunk', async () => {
     const res = await requestServer(server, { method: 'GET', path: '/' })
     expect(res.status).toBe(500)
+    expect(await res.text()).toBe('Internal Server Error')
   })
 
   it('Should not send a complete partial 200 when the body fails during the early read', async () => {
     const res = await requestServer(server, { method: 'GET', path: '/after-chunk' })
     expect(res.status).toBe(500)
+    expect(await res.text()).toBe('Internal Server Error')
   })
 })
 
@@ -288,6 +290,25 @@ describe('Response headers', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBeNull()
     expect(await res.text()).toBe('')
+  })
+})
+
+describe('Invalid response header value', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['sync', () => new LightweightResponse('ok', { headers: { 'x-name': 'a\x01b' } })],
+    ['async', async () => new LightweightResponse('ok', { headers: { 'x-name': 'a\x01b' } })],
+  ])('Should return a 500 for a %s response', async (_, fetchCallback) => {
+    const server = createServer(getRequestListener(fetchCallback))
+    const res = await requestServer(server, { method: 'GET', path: '/' })
+    expect(res.status).toBe(500)
   })
 })
 

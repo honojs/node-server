@@ -145,10 +145,13 @@ const rejectUpgradeRequest = (socket: Duplex, status: number, responseHeaders?: 
   const responseLines = ['Connection: close', 'Content-Length: 0']
   appendResponseHeaders(responseLines, responseHeaders)
 
+  // end() alone only half-closes, and nothing reads the socket after this, so destroy it once
+  // the response is written.
   socket.end(
     `HTTP/1.1 ${status.toString()} ${STATUS_CODES[status] ?? ''}\r\n` +
       `${responseLines.join('\r\n')}\r\n` +
-      '\r\n'
+      '\r\n',
+    () => socket.destroy()
   )
 }
 
@@ -256,6 +259,8 @@ export const setupWebSocket = (options: {
       if (response instanceof Response) {
         status = response.status
         responseHeaders = response.headers
+        // The body is never sent on an upgrade, so release what it holds, such as an open file.
+        response.body?.cancel().catch(() => {})
       }
     } catch (error) {
       if (server.listenerCount('upgrade') === 1) {

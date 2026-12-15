@@ -405,6 +405,25 @@ describe('WebSocket', () => {
     }
   })
 
+  it('should cancel the body of a response that is not an upgrade', async () => {
+    const cancel = vi.fn()
+    const app = new Hono()
+    // such as a file stream from serveStatic
+    app.get('/file', () => new Response(new ReadableStream({ cancel })))
+
+    const { server, address } = await startServer(app)
+
+    try {
+      expect(await requestUpgrade(address, '/file')).toBe('HTTP/1.1 200 OK')
+      for (let i = 0; i < 20 && cancel.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(cancel).toHaveBeenCalledTimes(1)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
   it('should forward response headers set by middleware on a successful upgrade', async () => {
     const app = new Hono()
 
@@ -503,6 +522,38 @@ describe('WebSocket', () => {
       try {
         const result = await requestUpgrade(address)
         expect(result).toEqual({ statusLine: 'HTTP/1.1 400 Bad Request', closed: true })
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    })
+
+    it('should close the socket when the client sends more data after the response', async () => {
+      const app = new Hono()
+      const { server, address } = await startServer(app)
+      try {
+        const closed = await new Promise<boolean>((resolve) => {
+          const socket = connect({ port: address.port, host: '127.0.0.1', allowHalfOpen: true })
+          socket.on('connect', () => {
+            socket.write(
+              'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n'
+            )
+          })
+          socket.on('error', () => {})
+          socket.once('data', () => socket.end('x'))
+          socket.on('end', () => {})
+          socket.once('close', () => resolve(true))
+          socket.setTimeout(1_000, () => {
+            socket.destroy()
+            resolve(false)
+          })
+        })
+        expect(closed).toBe(true)
+        const countConnections = () =>
+          new Promise<number>((resolve) => server.getConnections((_, n) => resolve(n)))
+        for (let i = 0; i < 20 && (await countConnections()) > 0; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        expect(await countConnections()).toBe(0)
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }
