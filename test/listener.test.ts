@@ -188,6 +188,26 @@ describe('Error handling - async fetchCallback', () => {
   })
 })
 
+describe('Response body error', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('Should not send the error message in the 500 response body', async () => {
+    // writeHead throws a RangeError for the invalid status code
+    const server = createServer(
+      getRequestListener(async () => new LightweightResponse('hi', { status: 1000 }))
+    )
+    const res = await request(server).get('/')
+    expect(res.status).toBe(500)
+    expect(res.text).toBe('Internal Server Error')
+  })
+})
+
 describe('Abort request', () => {
   let onAbort: (req: Request) => void
   let reqReadyResolve: () => void

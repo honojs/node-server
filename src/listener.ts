@@ -109,8 +109,9 @@ const handleResponseError = (e: unknown, outgoing: ServerResponse | Http2ServerR
     console.error(e)
     if (!outgoing.headersSent) {
       outgoing.writeHead(500, { 'Content-Type': 'text/plain' })
+      // The error may carry internal details, so it stays in the log above.
+      outgoing.end('Internal Server Error')
     }
-    outgoing.end(`Error: ${err.message}`)
     outgoing.destroy(err)
   }
 }
