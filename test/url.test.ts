@@ -108,5 +108,19 @@ describe('buildUrl', () => {
         buildUrl('http', 'localhost/foo', '/bar')
       }).toThrow(new RequestError('Invalid host header'))
     })
+
+    it.each([
+      '1\\admin',
+      '1/admin',
+      '1?admin',
+      '1#admin',
+      '\xfc/admin',
+      '\xc0.\xc0\xcd\xd5/admin/secret?',
+    ])(
+      'Should throw a RequestError for a host header whose parsed hostname has the same length: %s',
+      (host) => {
+        expect(() => buildUrl('http', host, '/x')).toThrow(new RequestError('Invalid host header'))
+      }
+    )
   })
 })

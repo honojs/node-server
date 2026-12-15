@@ -31,10 +31,7 @@ export const buildUrl = (scheme: string, host: string, incomingUrl: string) => {
     const urlObj = new URL(url)
 
     // if suspicious, check by host. host header sometimes contains port.
-    if (
-      urlObj.hostname.length !== host.length &&
-      urlObj.hostname !== (host.includes(':') ? host.replace(/:\d+$/, '') : host).toLowerCase()
-    ) {
+    if (urlObj.hostname !== (host.includes(':') ? host.replace(/:\d+$/, '') : host).toLowerCase()) {
       throw new RequestError('Invalid host header')
     }
     return urlObj.href
