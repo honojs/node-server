@@ -183,7 +183,11 @@ export const serveStatic = <E extends Env = any>(
       result = c.body(null)
     } else if (!range) {
       c.header('Content-Length', size.toString())
-      result = c.body(createStreamBody(createReadStream(path)), 200)
+      // Stop at the size sent as Content-Length, even if the file grows while it is read.
+      result =
+        size === 0
+          ? c.body(null, 200)
+          : c.body(createStreamBody(createReadStream(path, { end: size - 1 })), 200)
     } else {
       c.header('Accept-Ranges', 'bytes')
       c.header('Date', stats.birthtime.toUTCString())

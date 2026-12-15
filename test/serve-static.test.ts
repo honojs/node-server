@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import request from 'supertest'
 import {
+  appendFileSync,
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -627,5 +628,41 @@ describe('Serve Static Middleware with wrong path', () => {
       // eslint-disable-next-line quotes
       "serveStatic: root path './public' is not found, are you sure it's correct?"
     )
+  })
+})
+
+describe('Serve Static Middleware - a file that grows while it is served', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'serve-static-'))
+    writeFileSync(path.join(dir, 'growing.txt'), 'abc')
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('Should not send more bytes than the Content-Length', async () => {
+    const app = new Hono()
+    app.use(
+      '*',
+      serveStatic({
+        root: dir,
+        // runs after the file size is read, before the file is read
+        onFound: (filePath) => appendFileSync(filePath, 'HTTP/1.1 200 OK'),
+      })
+    )
+    const res = await app.request('/growing.txt')
+    expect(res.headers.get('content-length')).toBe('3')
+    expect(await res.text()).toBe('abc')
+  })
+
+  it('Should send an empty body for an empty file', async () => {
+    writeFileSync(path.join(dir, 'empty.txt'), '')
+    const app = new Hono()
+    app.use('*', serveStatic({ root: dir }))
+    const res = await app.request('/empty.txt')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-length')).toBe('0')
+    expect(await res.text()).toBe('')
   })
 })
