@@ -889,6 +889,36 @@ describe('Serve Static Middleware', () => {
   })
 })
 
+describe('Serve Static Middleware - files outside the root', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'serve-static-'))
+    writeFileSync(path.join(dir, 'secret.txt'), 'secret')
+  })
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // A request path is never an absolute Windows path, so this only applies to POSIX
+  ;(process.platform === 'win32' ? it.skip : it)(
+    'Should not serve a file from the filesystem root when root is omitted',
+    async () => {
+      const app = new Hono()
+      app.use('*', serveStatic())
+      const res = await app.request(path.join(dir, 'secret.txt'))
+      expect(res.status).toBe(404)
+    }
+  )
+
+  it('Should serve a file relative to the working directory when root is omitted', async () => {
+    const app = new Hono()
+    app.use('*', serveStatic())
+    const res = await app.request('/test/assets/static/plain.txt')
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('This is plain.txt')
+  })
+})
+
 describe('Serve Static Middleware with wrong path', () => {
   it('Should show an error when the path is wrong', async () => {
     const logSpy = vi.spyOn(console, 'error')

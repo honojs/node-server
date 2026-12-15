@@ -155,7 +155,8 @@ export const serveStatic = <E extends Env = any>(
       }
     }
 
-    let path = join(root, filename)
+    // Without a root, a path from the request is relative to the working directory, not to `/`.
+    let path = join(root || (optionPath ? '' : '.'), filename)
 
     let stats = getStats(path)
 
