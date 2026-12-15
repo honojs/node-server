@@ -197,6 +197,40 @@ describe('Request', () => {
       }
     )
 
+    it.each([
+      '1\\admin',
+      '1/admin',
+      '1?admin',
+      '1#admin',
+      '\xfc/admin',
+      '\xc0.\xc0\xcd\xd5/admin/secret?',
+    ])(
+      'Should throw error for a host header whose parsed hostname has the same length: %s',
+      (host) => {
+        expect(() => {
+          newRequest({
+            headers: {
+              host,
+            },
+            url: '/x',
+          } as IncomingMessage)
+        }).toThrow(RequestError)
+      }
+    )
+
+    it.each(['LOCALHOST', 'Localhost:3000', '[::1]:3000', 'example.com'])(
+      'Should accept a valid host header: %s',
+      (host) => {
+        const req = newRequest({
+          headers: {
+            host,
+          },
+          url: '/x',
+        } as IncomingMessage)
+        expect(req.url).toBe(new URL('/x', `http://${host}`).href)
+      }
+    )
+
     it('Should be created request body from `req.rawBody` if it exists', async () => {
       const rawBody = Buffer.from('foo')
       const socket = new Socket()

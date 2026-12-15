@@ -256,9 +256,8 @@ export const newRequest = (
   validateRequestTarget(incomingUrl)
   const url = new URL(`${scheme}://${host}${incomingUrl}`)
 
-  // check by length for performance.
-  // if suspicious, check by host. host header sometimes contains port.
-  if (url.hostname.length !== host.length && url.hostname !== host.replace(/:\d+$/, '')) {
+  // host header sometimes contains port.
+  if (url.hostname !== host.replace(/:\d+$/, '').toLowerCase()) {
     throw new RequestError('Invalid host header')
   }
 
