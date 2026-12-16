@@ -908,7 +908,11 @@ describe('lingering close for early responses (large uploads and drain bounds)',
   }, 15000)
 
   it('Should force-close socket when drained bytes exceed MAX_DRAIN_BYTES (64 MiB)', async () => {
-    // 96 MiB paced at ~50 MiB/s (1 MiB every 20ms) crosses MAX_DRAIN_BYTES (64 MiB) around 1.3s
+    // After the first chunk, the remaining 95 MiB is sent at full speed so the
+    // whole body arrives well within one 500ms drain interval. The cap must
+    // therefore be enforced synchronously in onData; a test paced slowly
+    // enough for the interval check to catch it would also pass without the
+    // _dumped reset and would not guard that fix against regression.
     const totalBytes = 96 * MB
 
     const result = await new Promise<{
@@ -948,16 +952,14 @@ describe('lingering close for early responses (large uploads and drain bounds)',
         )
 
         let remaining = totalBytes
-        let burst = 0
         const sendNext = () => {
           if (settled || socket.destroyed) {
             return
           }
-          while (remaining > 0 && burst < 16) {
+          while (remaining > 0) {
             const size = Math.min(CHUNK_SIZE, remaining)
             const slice = size === CHUNK_SIZE ? CHUNK_BUF : CHUNK_BUF.subarray(0, size)
             remaining -= size
-            burst += 1
             const ok = socket.write(slice, (err) => {
               if (err) {
                 errorCode = (err as NodeJS.ErrnoException).code
@@ -967,21 +969,9 @@ describe('lingering close for early responses (large uploads and drain bounds)',
               bytesAcked += size
             })
             if (!ok) {
-              if (burst >= 16 && remaining > 0) {
-                burst = 0
-                socket.once('drain', () => {
-                  startTimer = setTimeout(sendNext, 20)
-                })
-              } else {
-                socket.once('drain', sendNext)
-              }
+              socket.once('drain', sendNext)
               return
             }
-          }
-          if (remaining > 0) {
-            burst = 0
-            startTimer = setTimeout(sendNext, 20)
-            return
           }
           socket.write(Buffer.alloc(0), () => {
             finish(false)
