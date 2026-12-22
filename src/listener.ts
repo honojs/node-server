@@ -468,19 +468,30 @@ export const getRequestListener = (
           // since outgoing.on('close') is not called even after outgoing.end() is called
           // when the state is incomplete
           ;(outgoing as OutgoingHasOutgoingEnded)[outgoingEnded] = () => {
-            // incoming is not consumed to the end
-            if (!incoming.readableEnded) {
-              setTimeout(() => {
-                // in the case of a simple POST request, the cleanup process may be done automatically
-                // and readableEnded is true at this point. At that point, nothing is done.
-                if (!incoming.readableEnded) {
-                  setTimeout(() => {
-                    incoming.destroy()
-                    // a Http2ServerResponse instance will not terminate without also calling outgoing.destroy()
-                    outgoing.destroy()
-                  })
-                }
-              })
+            const cleanup = () => {
+              // incoming is not consumed to the end
+              if (!incoming.readableEnded) {
+                setTimeout(() => {
+                  // in the case of a simple POST request, the cleanup process may be done automatically
+                  // and readableEnded is true at this point. At that point, nothing is done.
+                  if (!incoming.readableEnded) {
+                    setTimeout(() => {
+                      incoming.destroy()
+                      // a Http2ServerResponse instance will not terminate without also calling outgoing.destroy()
+                      outgoing.destroy()
+                    })
+                  }
+                })
+              }
+            }
+
+            // outgoing.end() only queues the body. Destroying the stream before it has been
+            // sent would cut the response short, so wait for the stream to finish.
+            const { stream } = outgoing as Http2ServerResponse
+            if (stream.writableFinished) {
+              cleanup()
+            } else {
+              stream.once('finish', cleanup)
             }
           }
         }
