@@ -171,6 +171,30 @@ serve({
 })
 ```
 
+## Duplicate request headers
+
+`@hono/node-server` exposes incoming headers using WHATWG Fetch `Headers` semantics derived from Node's `incoming.rawHeaders`: repeated header fields (including singleton headers such as `Authorization`, `Proxy-Authorization`, `Host`, and `Content-Type`) are combined with `", "` (and `"; "` for `Cookie`).
+
+By contrast, Node's `IncomingMessage.headers` keeps the first value and discards duplicates for those singleton headers by default. If your application or reverse-proxy stack sits at an authentication boundary and wants to reject ambiguous duplicate `Authorization` headers explicitly, inspect `c.env.incoming.rawHeaders`:
+
+```ts
+import type { HttpBindings } from '@hono/node-server'
+import { Hono } from 'hono'
+
+const app = new Hono<{ Bindings: HttpBindings }>()
+
+app.use('*', async (c, next) => {
+  const raw = c.env.incoming.rawHeaders
+  let authCount = 0
+  for (let i = 0; i < raw.length; i += 2) {
+    if (raw[i].toLowerCase() === 'authorization' && ++authCount > 1) {
+      return c.text('Duplicate Authorization header', 400)
+    }
+  }
+  await next()
+})
+```
+
 ## Middleware
 
 Most built-in middleware also works with Node.js.

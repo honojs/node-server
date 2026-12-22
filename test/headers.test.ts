@@ -249,4 +249,22 @@ describe('RequestHeaders', () => {
     expect(request.headers).toBe(headers)
     expect(new LightweightRequest(request).headers.get('x-test')).toBe('value')
   })
+
+  it('joins duplicate Authorization headers with ", " consistently with WHATWG Headers even when Node headers keeps first-wins', () => {
+    const rawHeaders = ['Authorization', 'Bearer first', 'authorization', 'Bearer second']
+    const req = incoming(rawHeaders, { authorization: 'Bearer first' })
+
+    const headers = lightweightHeaders(req)
+    expect(headers.get('authorization')).toBe('Bearer first, Bearer second')
+    expect(Object.fromEntries(headers).authorization).toBe('Bearer first, Bearer second')
+
+    // Native WHATWG Headers appends duplicate Authorization with ", " as well
+    const native = new Headers()
+    native.append('Authorization', 'Bearer first')
+    native.append('authorization', 'Bearer second')
+    expect(headers.get('authorization')).toBe(native.get('authorization'))
+
+    // Underlying rawHeaders remains intact for middleware that chooses to reject duplicates
+    expect(req.rawHeaders).toEqual(rawHeaders)
+  })
 })
