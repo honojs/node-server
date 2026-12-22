@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -940,6 +941,77 @@ describe('Serve Static Middleware with wrong path', () => {
     expect(logSpy).toHaveBeenCalledWith(
       "serveStatic: root path './public' is not found, are you sure it's correct?"
     )
+  })
+})
+
+describe('Serve Static Middleware - If-Range', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'node-server-static-'))
+  const modified = 'Thu, 01 Jan 2026 00:00:00 GMT'
+  const brModified = 'Fri, 02 Jan 2026 00:00:00 GMT'
+  const files = [
+    { name: 'file.txt', content: 'plain body', mtime: modified },
+    { name: 'file.txt.br', content: 'br body', mtime: brModified },
+  ]
+  const app = new Hono()
+  app.use('*', serveStatic({ root, precompressed: true }))
+  const server = createAdaptorServer(app)
+
+  beforeAll(() => {
+    for (const { name, content, mtime } of files) {
+      const file = path.join(root, name)
+      writeFileSync(file, content)
+      utimesSync(file, new Date(mtime), new Date(mtime))
+    }
+  })
+
+  afterAll(() => {
+    rmSync(root, { recursive: true })
+  })
+
+  const request = (ifRange: string, headers: Record<string, string> = {}) =>
+    requestServer(server, {
+      method: 'GET',
+      path: '/file.txt',
+      headers: { range: 'bytes=3-', 'if-range': ifRange, ...headers },
+    })
+
+  it('Should return the range when If-Range matches Last-Modified', async () => {
+    const res = await request(modified)
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-range')).toBe('bytes 3-9/10')
+    expect(await res.text()).toBe('in body')
+  })
+
+  it.each([
+    ['an older date', 'Wed, 31 Dec 2025 23:59:59 GMT'],
+    ['a newer date', brModified],
+    ['an entity tag', '"etag"'],
+    ['a weak entity tag', 'W/"etag"'],
+    ['an invalid value', 'hello'],
+  ])('Should return the whole file when If-Range is %s', async (_name, ifRange) => {
+    const res = await request(ifRange)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-range')).toBeNull()
+    expect(res.headers.get('content-length')).toBe('10')
+    expect(await res.text()).toBe('plain body')
+  })
+
+  it('Should not return 416 when If-Range does not match', async () => {
+    const res = await request('"etag"', { range: 'bytes=100-' })
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('plain body')
+  })
+
+  it('Should compare If-Range with the precompressed file', async () => {
+    let res = await request(brModified, { 'accept-encoding': 'br' })
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-encoding')).toBe('br')
+    expect(await res.text()).toBe('body')
+
+    res = await request(modified, { 'accept-encoding': 'br' })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-encoding')).toBe('br')
+    expect(await res.text()).toBe('br body')
   })
 })
 
