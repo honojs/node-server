@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import { Hono } from 'hono'
-import { describe, it, expect, expectTypeOf, vi } from 'vitest'
+import { describe, it, expect, expectTypeOf, vi } from 'vite-plus/test'
 import http, { createServer } from 'node:http'
 import http2 from 'node:http2'
 import type { AddressInfo } from 'node:net'
