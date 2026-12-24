@@ -420,10 +420,10 @@ describe('various response body types', () => {
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toMatch('text/event-stream')
       expect(res.headers.get('content-length')).toBeNull()
-      expect(chunks.map((chunk) => chunk.toString())).toEqual([
-        'data: First!\n\n',
-        'data: Second!\n\n',
-      ])
+      // The two events may arrive in one chunk
+      expect(chunks.map((chunk) => chunk.toString()).join('')).toBe(
+        'data: First!\n\ndata: Second!\n\n'
+      )
     })
 
     it('Should return 200 response - GET /event-stream-without-transfer-encoding', async () => {
