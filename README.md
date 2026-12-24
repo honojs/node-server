@@ -37,7 +37,7 @@ Statistics        Avg      Stdev        Max
 
 ## Requirements
 
-It works on Node.js versions greater than 20.x.
+It works on Node.js 22.12.0 or later.
 
 ## Installation
 
