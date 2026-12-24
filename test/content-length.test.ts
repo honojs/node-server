@@ -198,6 +198,38 @@ describe('automatic Content-Length compatibility', () => {
   })
 
   it.each([
+    { name: 'a Headers instance', headers: new Headers({ 'Transfer-Encoding': 'chunked' }) },
+    { name: 'a plain header record', headers: { 'Transfer-Encoding': 'chunked' } },
+    { name: 'header entries', headers: [['Transfer-Encoding', 'chunked'] as [string, string]] },
+  ])('does not add Content-Length when Transfer-Encoding is set via $name', async ({ headers }) => {
+    const server = createServer(getRequestListener(() => new Response('hello', { headers })))
+    try {
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const { port } = server.address() as AddressInfo
+
+      const raw = await new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = []
+        const socket = connectNet(port, '127.0.0.1', () => {
+          socket.write('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+        })
+        socket.on('data', (chunk) => chunks.push(chunk))
+        socket.on('end', () => resolve(Buffer.concat(chunks).toString('latin1')))
+        socket.on('error', reject)
+      })
+
+      const separator = raw.indexOf('\r\n\r\n')
+      const head = raw.slice(0, separator)
+      const body = raw.slice(separator + 4)
+      expect(head).toMatch(/^transfer-encoding: chunked$/im)
+      expect(head).not.toMatch(/^content-length:/im)
+      expect(body).toBe('5\r\nhello\r\n0\r\n\r\n')
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it.each([
     {
       name: 'an invalid header value',
       response: () => new Response('hi', { headers: { 'x-bad': 'a\r\nb' } }),
