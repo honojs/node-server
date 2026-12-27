@@ -55,6 +55,7 @@ export class Response {
 
   constructor(body?: BodyInit | null, init?: ResponseInit) {
     let headers: HeadersInit | undefined
+    let liveHeaders: Headers | undefined
     this.#body = body
     if (init instanceof GlobalResponse) {
       const cachedGlobalResponse = (init as any)[responseCache]
@@ -65,7 +66,9 @@ export class Response {
         return
       }
       this.#init = #init in init ? init.#init : init
+      const isLive = (init as LightResponse)[cacheKey]?.[2] instanceof Headers
       headers = new Headers(init.headers)
+      liveHeaders = isLive ? headers : undefined
     } else {
       this.#init = init
     }
@@ -79,6 +82,16 @@ export class Response {
       body instanceof Uint8Array
     ) {
       ;(this as any)[cacheKey] = [init?.status || 200, body ?? null, headers || init?.headers]
+    } else if (liveHeaders) {
+      // The default content-type describes the old body. Without it, the native Response picks the one for this body.
+      if (!this.#init?.headers && liveHeaders.get('content-type') === defaultContentType) {
+        liveHeaders.delete('content-type')
+      }
+      this.#init = {
+        status: this.#init?.status,
+        statusText: this.#init?.statusText,
+        headers: liveHeaders,
+      }
     }
   }
 

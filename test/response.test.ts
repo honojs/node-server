@@ -319,3 +319,52 @@ describe('Response', () => {
     })
   })
 })
+
+describe('Copying a response whose headers changed after construction', () => {
+  it.each([
+    ['ArrayBuffer', () => new ArrayBuffer(2)],
+    ['DataView', () => new DataView(new ArrayBuffer(2))],
+    ['typed Blob', () => new Blob(['ok'], { type: 'text/html' })],
+    ['URLSearchParams', () => new URLSearchParams({ a: '1' })],
+    ['FormData', () => new FormData()],
+  ])('Should keep them with a %s body', (_, body) => {
+    const parent = new Response('ok', {
+      status: 201,
+      statusText: 'Made',
+      headers: { 'x-removed': '1' },
+    })
+    parent.headers.append('set-cookie', 'a=1')
+    parent.headers.append('set-cookie', 'b=2')
+    parent.headers.delete('x-removed')
+
+    const child = new Response(body(), parent)
+
+    expect(child.headers.getSetCookie()).toEqual(['a=1', 'b=2'])
+    expect(child.headers.has('x-removed')).toBe(false)
+    expect(child.status).toBe(201)
+    expect(child.statusText).toBe('Made')
+  })
+
+  it.each([
+    ['FormData', () => new FormData(), /^multipart\/form-data; boundary=/],
+    ['URLSearchParams', () => new URLSearchParams(), /^application\/x-www-form-urlencoded/],
+    ['typed Blob', () => new Blob([], { type: 'text/html' }), /^text\/html$/],
+  ])('Should use the content-type of a %s body', (_, body, contentType) => {
+    const parent = new Response('ok')
+    parent.headers.set('x-added', '1')
+
+    const child = new Response(body(), parent)
+
+    expect(child.headers.get('content-type')).toMatch(contentType)
+    expect(child.headers.get('x-added')).toBe('1')
+  })
+
+  it('Should keep a content-type set after construction', () => {
+    const parent = new Response('ok')
+    parent.headers.set('content-type', 'application/octet-stream')
+
+    const child = new Response(new ArrayBuffer(2), parent)
+
+    expect(child.headers.get('content-type')).toBe('application/octet-stream')
+  })
+})
