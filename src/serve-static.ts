@@ -203,8 +203,13 @@ export const serveStatic = <E extends Env = any>(
     }
 
     const size = stats.size
-    const range = c.req.header('range') || ''
-    c.header('Last-Modified', stats.mtime.toUTCString())
+    const lastModified = stats.mtime.toUTCString()
+    const ifRange = c.req.header('if-range')
+    // Ignore Range if the file is not the one the client has a part of. Only an exact
+    // Last-Modified date can match, as no ETag is sent. See RFC 9110 Section 13.1.5.
+    const range =
+      ifRange === undefined || ifRange === lastModified ? c.req.header('range') || '' : ''
+    c.header('Last-Modified', lastModified)
 
     if (c.req.method === 'HEAD') {
       c.header('Content-Length', size.toString())
