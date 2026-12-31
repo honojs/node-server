@@ -223,6 +223,33 @@ const writeDefaultHeaders = (
   }
 }
 
+const hasAlreadySentHeader = (header: InternalCache[2]): boolean => {
+  if (!header) {
+    return false
+  }
+  if (header instanceof Headers) {
+    return Boolean(header.get(X_ALREADY_SENT))
+  }
+  if (Array.isArray(header)) {
+    return header.some(
+      ([key, value]) =>
+        key.length === X_ALREADY_SENT.length &&
+        key.toLowerCase() === X_ALREADY_SENT &&
+        Boolean(value)
+    )
+  }
+  for (const key in header) {
+    if (
+      key.length === X_ALREADY_SENT.length &&
+      key.toLowerCase() === X_ALREADY_SENT &&
+      Boolean(header[key])
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 const responseViaCache = async (
   res: Response,
   outgoing: ServerResponse | Http2ServerResponse
@@ -251,6 +278,11 @@ const responseViaCache = async (
         (e) => handleResponseError(e, outgoing) as undefined
       )
     }
+    ;(outgoing as OutgoingHasOutgoingEnded)[outgoingEnded]?.()
+    return
+  }
+
+  if (body === null && hasAlreadySentHeader(header)) {
     ;(outgoing as OutgoingHasOutgoingEnded)[outgoingEnded]?.()
     return
   }
