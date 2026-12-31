@@ -837,6 +837,19 @@ describe('Stream and non-stream response', () => {
     return c.body(stream)
   })
 
+  app.get('/error-stream-no-reason', (c) => {
+    const stream = new ReadableStream({
+      async start(controller) {
+        controller.enqueue('data: Hello!\n\n')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        controller.error()
+      },
+    })
+
+    c.header('Content-Type', 'text/event-stream; charset=utf-8')
+    return c.body(stream)
+  })
+
   const server = createAdaptorServer(app)
 
   it('Should return JSON body', async () => {
@@ -878,6 +891,11 @@ describe('Stream and non-stream response', () => {
 
   it('Should return error - stream without app crashing', async () => {
     const result = requestServer(server, { method: 'GET', path: '/error-stream' })
+    await expect(result).rejects.toThrow('aborted')
+  })
+
+  it('Should abort the response when the stream errors without a reason', async () => {
+    const result = requestServer(server, { method: 'GET', path: '/error-stream-no-reason' })
     await expect(result).rejects.toThrow('aborted')
   })
 })
