@@ -578,6 +578,441 @@ describe('lingering close for early 413 responses', () => {
   })
 })
 
+describe('lingering close for early responses (large uploads and drain bounds)', () => {
+  let address: AddressInfo
+  let server: ServerType
+
+  const MB = 1024 * 1024
+  const CHUNK_SIZE = 64 * 1024
+  const CHUNK_BUF = Buffer.alloc(CHUNK_SIZE, 0x61)
+
+  const createEarlyResponseApp = () => {
+    const earlyApp = new Hono()
+
+    earlyApp.post(
+      '/',
+      bodyLimit({
+        maxSize: 1024 * 1024,
+        onError: (c) => c.text('Payload exceeded', 413),
+      }),
+      (c) => c.text('ok')
+    )
+
+    earlyApp.post('/early-401-sync', (c) => c.text('Unauthorized', 401))
+
+    earlyApp.post('/early-401-async', async (c) => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return c.text('Unauthorized', 401)
+    })
+
+    return earlyApp
+  }
+
+  const isCompleteHttpResponse = (raw: string): boolean => {
+    const headerEnd = raw.indexOf('\r\n\r\n')
+    if (headerEnd === -1) {
+      return false
+    }
+    const headers = raw.slice(0, headerEnd).toLowerCase()
+    const body = raw.slice(headerEnd + 4)
+    if (headers.includes('transfer-encoding: chunked')) {
+      return body.includes('\r\n0\r\n\r\n') || body.startsWith('0\r\n\r\n')
+    }
+    const clMatch = headers.match(/content-length:\s*(\d+)/)
+    if (clMatch) {
+      return Buffer.byteLength(body) >= parseInt(clMatch[1], 10)
+    }
+    return false
+  }
+
+  const uploadWithPausedRead = (options: {
+    path: string
+    totalBytes: number
+    chunked: boolean
+    delayMs?: number
+  }): Promise<{ response: string; bytesAcked: number }> => {
+    const { path: reqPath, totalBytes, chunked, delayMs = 0 } = options
+
+    return new Promise((resolve, reject) => {
+      const socket = connectNet(address.port, address.address)
+      socket.pause()
+
+      let response = ''
+      let bytesAcked = 0
+      let uploadComplete = false
+      let settled = false
+      let sendTimer: ReturnType<typeof setTimeout> | undefined
+
+      const finish = (error?: Error) => {
+        if (settled) {
+          return
+        }
+        settled = true
+        if (sendTimer) {
+          clearTimeout(sendTimer)
+        }
+        socket.removeAllListeners()
+        socket.destroy()
+        if (error) {
+          reject(error)
+        } else {
+          resolve({ response, bytesAcked })
+        }
+      }
+
+      const beginReadingResponse = () => {
+        if (uploadComplete || settled) {
+          return
+        }
+        uploadComplete = true
+        socket.resume()
+      }
+
+      socket.on('connect', () => {
+        socket.pause()
+        const headerLines = [
+          `POST ${reqPath} HTTP/1.1`,
+          'Host: localhost',
+          'Content-Type: application/octet-stream',
+          chunked ? 'Transfer-Encoding: chunked' : `Content-Length: ${totalBytes}`,
+        ]
+        const headerBuf = Buffer.from(headerLines.join('\r\n') + '\r\n\r\n')
+
+        let remaining = totalBytes
+        let trailerSent = false
+
+        const sendNext = () => {
+          if (settled || uploadComplete || socket.destroyed) {
+            return
+          }
+          while (remaining > 0) {
+            const size = Math.min(CHUNK_SIZE, remaining)
+            const slice = size === CHUNK_SIZE ? CHUNK_BUF : CHUNK_BUF.subarray(0, size)
+            const wireBuf = chunked
+              ? Buffer.concat([Buffer.from(`${size.toString(16)}\r\n`), slice, Buffer.from('\r\n')])
+              : slice
+            remaining -= size
+
+            const ok = socket.write(wireBuf, (err) => {
+              if (err) {
+                finish(err)
+                return
+              }
+              bytesAcked += size
+            })
+
+            if (delayMs > 0 && remaining > 0) {
+              if (ok) {
+                sendTimer = setTimeout(sendNext, delayMs)
+              } else {
+                socket.once('drain', () => {
+                  sendTimer = setTimeout(sendNext, delayMs)
+                })
+              }
+              return
+            }
+
+            if (!ok) {
+              socket.once('drain', sendNext)
+              return
+            }
+          }
+
+          if (chunked && !trailerSent) {
+            trailerSent = true
+            socket.write('0\r\n\r\n', (err) => {
+              if (err) {
+                finish(err)
+                return
+              }
+              beginReadingResponse()
+            })
+            return
+          }
+
+          if (!chunked) {
+            socket.write(Buffer.alloc(0), (err) => {
+              if (err) {
+                finish(err)
+                return
+              }
+              beginReadingResponse()
+            })
+          }
+        }
+
+        const headerOk = socket.write(headerBuf, (err) => {
+          if (err) {
+            finish(err)
+          }
+        })
+        if (headerOk) {
+          sendNext()
+        } else {
+          socket.once('drain', sendNext)
+        }
+      })
+
+      socket.on('data', (chunk) => {
+        response += chunk.toString()
+        if (isCompleteHttpResponse(response)) {
+          finish()
+        }
+      })
+
+      socket.on('end', () => {
+        finish()
+      })
+
+      socket.on('error', (err) => {
+        finish(err)
+      })
+
+      socket.on('close', (hadError) => {
+        if (!hadError) {
+          finish()
+        }
+      })
+    })
+  }
+
+  beforeAll(async () => {
+    const earlyApp = createEarlyResponseApp()
+    address = await new Promise((resolve) => {
+      server = serve(
+        {
+          hostname: '127.0.0.1',
+          fetch: earlyApp.fetch,
+          port: 0,
+        },
+        (address) => {
+          resolve(address)
+        }
+      )
+    })
+  })
+
+  afterAll(() => {
+    server.close()
+  })
+
+  it('Should allow paused client to finish 13MB Content-Length upload and read 413', async () => {
+    const totalBytes = 13 * MB
+    const { response, bytesAcked } = await uploadWithPausedRead({
+      path: '/',
+      totalBytes,
+      chunked: false,
+    })
+
+    expect(bytesAcked).toBe(totalBytes)
+    expect(response).toContain('HTTP/1.1 413 Payload Too Large')
+    expect(response).toContain('Payload exceeded')
+  }, 15000)
+
+  it('Should allow paused client to finish 13MB chunked upload and read 413', async () => {
+    const totalBytes = 13 * MB
+    const { response, bytesAcked } = await uploadWithPausedRead({
+      path: '/',
+      totalBytes,
+      chunked: true,
+    })
+
+    expect(bytesAcked).toBe(totalBytes)
+    expect(response).toContain('HTTP/1.1 413 Payload Too Large')
+    expect(response).toContain('Payload exceeded')
+  }, 15000)
+
+  it('Should allow paused client with slow progressing upload (>500ms) to read sync early 401', async () => {
+    // 3 MiB at 64 KiB / 30 ms (~2 MiB/s, ~1.5 s total)
+    const totalBytes = 3 * MB
+    const { response, bytesAcked } = await uploadWithPausedRead({
+      path: '/early-401-sync',
+      totalBytes,
+      chunked: false,
+      delayMs: 30,
+    })
+
+    expect(bytesAcked).toBe(totalBytes)
+    expect(response).toContain('HTTP/1.1 401 Unauthorized')
+    expect(response).toContain('Unauthorized')
+  }, 15000)
+
+  it('Should allow paused client with slow progressing upload (>500ms) to read async early 401', async () => {
+    // 3 MiB at 64 KiB / 30 ms (~2 MiB/s, ~1.5 s total)
+    const totalBytes = 3 * MB
+    const { response, bytesAcked } = await uploadWithPausedRead({
+      path: '/early-401-async',
+      totalBytes,
+      chunked: false,
+      delayMs: 30,
+    })
+
+    expect(bytesAcked).toBe(totalBytes)
+    expect(response).toContain('HTTP/1.1 401 Unauthorized')
+    expect(response).toContain('Unauthorized')
+  }, 15000)
+
+  it('Should close socket on idle timeout when client stalls after sending one chunk', async () => {
+    const startTime = Date.now()
+
+    const { response, elapsedMs } = await new Promise<{ response: string; elapsedMs: number }>(
+      (resolve, reject) => {
+        const socket = connectNet(address.port, address.address)
+        let response = ''
+        let settled = false
+
+        const finish = (error?: Error) => {
+          if (settled) {
+            return
+          }
+          settled = true
+          socket.removeAllListeners()
+          socket.destroy()
+          if (error) {
+            reject(error)
+          } else {
+            resolve({ response, elapsedMs: Date.now() - startTime })
+          }
+        }
+
+        socket.on('connect', () => {
+          socket.write(
+            'POST /early-401-sync HTTP/1.1\r\n' +
+              'Host: localhost\r\n' +
+              `Content-Length: ${10 * MB}\r\n` +
+              'Content-Type: application/octet-stream\r\n' +
+              '\r\n'
+          )
+          // Send one chunk and intentionally stall without sending the rest
+          socket.write(CHUNK_BUF)
+        })
+
+        socket.on('data', (chunk) => {
+          response += chunk.toString()
+        })
+
+        socket.on('end', () => {
+          finish()
+        })
+
+        socket.on('close', () => {
+          finish()
+        })
+
+        socket.on('error', () => {
+          // Server closing an incomplete request may trigger ECONNRESET; still resolve to check bounds
+          finish()
+        })
+      }
+    )
+
+    expect(response).toContain('HTTP/1.1 401 Unauthorized')
+    expect(elapsedMs).toBeGreaterThanOrEqual(400)
+    expect(elapsedMs).toBeLessThan(2500)
+  }, 15000)
+
+  it('Should force-close socket when drained bytes exceed MAX_DRAIN_BYTES (64 MiB)', async () => {
+    // After the first chunk, the remaining 95 MiB is sent at full speed so the
+    // whole body arrives well within one 500ms drain interval. The cap must
+    // therefore be enforced synchronously in onData; a test paced slowly
+    // enough for the interval check to catch it would also pass without the
+    // _dumped reset and would not guard that fix against regression.
+    const totalBytes = 96 * MB
+
+    const result = await new Promise<{
+      bytesAcked: number
+      errorCode: string | undefined
+      closedEarly: boolean
+    }>((resolve) => {
+      const socket = connectNet(address.port, address.address)
+      socket.pause()
+
+      let bytesAcked = 0
+      let errorCode: string | undefined
+      let settled = false
+      let startTimer: ReturnType<typeof setTimeout> | undefined
+
+      const finish = (closedEarly: boolean) => {
+        if (settled) {
+          return
+        }
+        settled = true
+        if (startTimer) {
+          clearTimeout(startTimer)
+        }
+        socket.removeAllListeners()
+        socket.destroy()
+        resolve({ bytesAcked, errorCode, closedEarly })
+      }
+
+      socket.on('connect', () => {
+        socket.pause()
+        socket.write(
+          'POST /early-401-sync HTTP/1.1\r\n' +
+            'Host: localhost\r\n' +
+            `Content-Length: ${totalBytes}\r\n` +
+            'Content-Type: application/octet-stream\r\n' +
+            '\r\n'
+        )
+
+        let remaining = totalBytes
+        const sendNext = () => {
+          if (settled || socket.destroyed) {
+            return
+          }
+          while (remaining > 0) {
+            const size = Math.min(CHUNK_SIZE, remaining)
+            const slice = size === CHUNK_SIZE ? CHUNK_BUF : CHUNK_BUF.subarray(0, size)
+            remaining -= size
+            const ok = socket.write(slice, (err) => {
+              if (err) {
+                errorCode = (err as NodeJS.ErrnoException).code
+                finish(true)
+                return
+              }
+              bytesAcked += size
+            })
+            if (!ok) {
+              socket.once('drain', sendNext)
+              return
+            }
+          }
+          socket.write(Buffer.alloc(0), () => {
+            finish(false)
+          })
+        }
+
+        // Send initial chunk and wait briefly so the server sends the early response
+        // and enters drainIncoming before the bulk stream exceeds MAX_DRAIN_BYTES.
+        remaining -= CHUNK_SIZE
+        socket.write(CHUNK_BUF, (err) => {
+          if (err) {
+            errorCode = (err as NodeJS.ErrnoException).code
+            finish(true)
+            return
+          }
+          bytesAcked += CHUNK_SIZE
+        })
+        startTimer = setTimeout(sendNext, 20)
+      })
+
+      socket.on('error', (err) => {
+        errorCode = (err as NodeJS.ErrnoException).code
+        finish(true)
+      })
+
+      socket.on('close', () => {
+        finish(bytesAcked < totalBytes)
+      })
+    })
+
+    expect(result).toMatchObject({ closedEarly: true })
+    expect(result.errorCode).not.toBe('ENETUNREACH')
+    expect(result.bytesAcked).toBeGreaterThanOrEqual(64 * MB)
+    expect(result.bytesAcked).toBeLessThan(totalBytes)
+  }, 15000)
+})
+
 describe('autoCleanupIncoming: false', () => {
   let address: AddressInfo
   let server: ServerType
