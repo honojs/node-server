@@ -171,6 +171,10 @@ serve({
 })
 ```
 
+## Request URL authority
+
+For an absolute-form request target (for example `GET http://example.com/path HTTP/1.1`), the authority of `c.req.url` comes from the request target, not from the `Host` header, and the two are not checked against each other. This follows RFC 9112 §3.2.2, but it means the authority in `c.req.url` is client-supplied: do not trust it as your service's own authority when building absolute URLs, redirects, or signature inputs. Use your configured origin for those instead.
+
 ## Duplicate request headers
 
 When a request has the same header more than once, for example `Authorization`, the values are joined with `", "`, as in the Fetch `Headers` standard. Node.js `req.headers` keeps only the first value for headers like `Authorization`. The original values are in `c.env.incoming.rawHeaders`.
