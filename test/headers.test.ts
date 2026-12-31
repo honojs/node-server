@@ -258,13 +258,11 @@ describe('RequestHeaders', () => {
     expect(headers.get('authorization')).toBe('Bearer first, Bearer second')
     expect(Object.fromEntries(headers).authorization).toBe('Bearer first, Bearer second')
 
-    // Native WHATWG Headers appends duplicate Authorization with ", " as well
     const native = new Headers()
     native.append('Authorization', 'Bearer first')
     native.append('authorization', 'Bearer second')
     expect(headers.get('authorization')).toBe(native.get('authorization'))
 
-    // Underlying rawHeaders remains intact for middleware that chooses to reject duplicates
     expect(req.rawHeaders).toEqual(rawHeaders)
   })
 })
