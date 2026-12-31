@@ -219,7 +219,7 @@ Typically, you would run your app from the project's root directory (`my-hono-pr
 so you would need the following code to serve the `static` folder:
 
 ```ts
-app.use('/static/*', serveStatic({ root: './static' }))
+app.use('/static/*', serveStatic({ root: './' }))
 ```
 
 Notice that `root` here is not relative to `src/index.ts`, rather to `my-hono-project`.
@@ -236,7 +236,7 @@ If you restrict access to only some paths under `root` (for example, `/static/ad
 
 ```ts
 app.use('/static/*', authMiddleware)
-app.use('/static/*', serveStatic({ root: './static', allowPercentInPath: true }))
+app.use('/static/*', serveStatic({ root: './', allowPercentInPath: true }))
 ```
 
 #### `rewriteRequestPath`
