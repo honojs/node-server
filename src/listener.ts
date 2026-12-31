@@ -256,14 +256,17 @@ const responseViaCache = async (
   }
 
   let hasContentLength = false
+  let hasTransferEncoding = false
   let plainHeaders = false
   let canAutoLength = true
   if (header instanceof Headers) {
     hasContentLength = header.has('content-length')
+    hasTransferEncoding = header.has('transfer-encoding')
     header = buildOutgoingHttpHeaders(header, body === null ? undefined : defaultContentType)
   } else if (Array.isArray(header)) {
     const headerObj = new Headers(header)
     hasContentLength = headerObj.has('content-length')
+    hasTransferEncoding = headerObj.has('transfer-encoding')
     header = buildOutgoingHttpHeaders(headerObj, body === null ? undefined : defaultContentType)
   } else {
     plainHeaders = true
@@ -272,17 +275,16 @@ const responseViaCache = async (
         hasContentLength = true
         break
       }
-      if (
-        (key.length === 17 && key.toLowerCase() === 'transfer-encoding') ||
-        (key.length === 7 && key.toLowerCase() === 'trailer')
-      ) {
+      if (key.length === 17 && key.toLowerCase() === 'transfer-encoding') {
+        hasTransferEncoding = true
+      }
+      if (key.length === 7 && key.toLowerCase() === 'trailer') {
         canAutoLength = false
       }
     }
   }
 
-  // in `responseViaCache`, if body is not stream, Transfer-Encoding is considered not chunked
-  if (!hasContentLength) {
+  if (!hasContentLength && !hasTransferEncoding) {
     let length: number | undefined
     if (typeof body === 'string') {
       length = Buffer.byteLength(body)
