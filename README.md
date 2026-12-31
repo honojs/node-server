@@ -171,6 +171,10 @@ serve({
 })
 ```
 
+## Duplicate request headers
+
+When a request has the same header more than once, for example `Authorization`, the values are joined with `", "`, as in the Fetch `Headers` standard. Node.js `req.headers` keeps only the first value for headers like `Authorization`. The original values are in `c.env.incoming.rawHeaders`.
+
 ## Middleware
 
 Most built-in middleware also works with Node.js.
