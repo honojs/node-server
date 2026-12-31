@@ -767,6 +767,51 @@ describe.each([
   })
 })
 
+describe('HTTP/2 response when the request body is not read', () => {
+  const responseBody = 'a'.repeat(1024 * 1024) // larger than the flow control window
+
+  it.each([
+    { name: 'DELETE without a body', method: 'DELETE', bodySize: 0, endRequest: true },
+    { name: 'POST with a small body', method: 'POST', bodySize: 5, endRequest: true },
+    { name: 'POST with a large body', method: 'POST', bodySize: 200_000, endRequest: true },
+    { name: 'POST with an unfinished body', method: 'POST', bodySize: 5, endRequest: false },
+  ])(
+    'should send the whole response and close the stream - $name',
+    async ({ method, bodySize, endRequest }) => {
+      const server = createHttp2Server(getRequestListener(() => new Response(responseBody)))
+      const serverStreamClosed = new Promise<void>((r) => {
+        server.once('stream', (stream) => stream.once('close', r))
+      })
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+      const { port } = server.address() as AddressInfo
+      const client = http2Connect(`http://127.0.0.1:${port}`)
+
+      try {
+        const stream = client.request({ ':method': method, ':path': '/' }, { endStream: false })
+        const closed = new Promise<void>((r) => stream.once('close', r))
+        let received = 0
+        stream.on('data', (chunk: Buffer) => {
+          received += chunk.length
+        })
+        if (bodySize) {
+          stream.write(Buffer.alloc(bodySize))
+        }
+        if (endRequest) {
+          stream.end()
+        }
+
+        await withTimeout(serverStreamClosed, 'server stream was not closed')
+        await withTimeout(closed, 'client stream was not closed')
+        expect(received).toBe(responseBody.length)
+        expect(stream.rstCode).toBe(http2Constants.NGHTTP2_NO_ERROR)
+      } finally {
+        client.destroy()
+        await new Promise<void>((r) => server.close(() => r()))
+      }
+    }
+  )
+})
+
 it('should cancel an HTTP/2 body when the client closes during the native pre-read', async () => {
   let resolvePreRead!: () => void
   const preRead = new Promise<void>((r) => {
