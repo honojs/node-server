@@ -420,10 +420,10 @@ describe('various response body types', () => {
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toMatch('text/event-stream')
       expect(res.headers.get('content-length')).toBeNull()
-      expect(chunks.map((chunk) => chunk.toString())).toEqual([
-        'data: First!\n\n',
-        'data: Second!\n\n',
-      ])
+      // The two events may arrive in one chunk
+      expect(chunks.map((chunk) => chunk.toString()).join('')).toBe(
+        'data: First!\n\ndata: Second!\n\n'
+      )
     })
 
     it('Should return 200 response - GET /event-stream-without-transfer-encoding', async () => {
@@ -837,6 +837,19 @@ describe('Stream and non-stream response', () => {
     return c.body(stream)
   })
 
+  app.get('/error-stream-no-reason', (c) => {
+    const stream = new ReadableStream({
+      async start(controller) {
+        controller.enqueue('data: Hello!\n\n')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        controller.error()
+      },
+    })
+
+    c.header('Content-Type', 'text/event-stream; charset=utf-8')
+    return c.body(stream)
+  })
+
   const server = createAdaptorServer(app)
 
   it('Should return JSON body', async () => {
@@ -878,6 +891,11 @@ describe('Stream and non-stream response', () => {
 
   it('Should return error - stream without app crashing', async () => {
     const result = requestServer(server, { method: 'GET', path: '/error-stream' })
+    await expect(result).rejects.toThrow('aborted')
+  })
+
+  it('Should abort the response when the stream errors without a reason', async () => {
+    const result = requestServer(server, { method: 'GET', path: '/error-stream-no-reason' })
     await expect(result).rejects.toThrow('aborted')
   })
 })

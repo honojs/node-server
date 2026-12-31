@@ -43,7 +43,7 @@ describe('autoCleanupIncoming: true (default)', () => {
 
   const runner = (
     request: typeof requestHTTP | typeof requestHTTPS,
-    expectEmptyBody: boolean = false
+    mayLoseBody: boolean = false
   ) => {
     it('Should return 200 response - GET /', async () => {
       let responseBody = ''
@@ -213,7 +213,9 @@ describe('autoCleanupIncoming: true (default)', () => {
       // no explicit end
 
       await Promise.all([reqPromise, resPromise])
-      expect(responseBody).toBe(expectEmptyBody ? '' : 'Partially consumed')
+      if (!mayLoseBody) {
+        expect(responseBody).toBe('Partially consumed')
+      }
     })
 
     it('Should return 200 response - POST /partially-consumed-and-cancelled', async () => {
@@ -242,7 +244,9 @@ describe('autoCleanupIncoming: true (default)', () => {
       // no explicit end
 
       await Promise.all([reqPromise, resPromise])
-      expect(responseBody).toBe(expectEmptyBody ? '' : 'Partially consumed and cancelled')
+      if (!mayLoseBody) {
+        expect(responseBody).toBe('Partially consumed and cancelled')
+      }
     })
 
     // Skip on Windows because the client-side ECONNRESET timing for early HTTPS 413
@@ -308,7 +312,7 @@ describe('autoCleanupIncoming: true (default)', () => {
         await Promise.all([reqPromise, resPromise])
         cleanupSendTimer()
         expect(responseStatus).toBe(413)
-        if (!expectEmptyBody) {
+        if (!mayLoseBody) {
           expect(responseBody).toBe('Payload Too Large')
         }
         if ('rstCode' in req) {

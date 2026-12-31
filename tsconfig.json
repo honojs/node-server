@@ -11,7 +11,7 @@
     "noUnusedParameters": true,
     "types": [
       "node",
-      "vitest/globals",
+      "vite-plus/test/globals",
     ],
     "rootDir": ".",
     "outDir": "./dist",

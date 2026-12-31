@@ -37,7 +37,7 @@ Statistics        Avg      Stdev        Max
 
 ## Requirements
 
-It works on Node.js versions greater than 20.x.
+It works on Node.js 22.12.0 or later.
 
 ## Installation
 
@@ -175,6 +175,10 @@ serve({
 
 For an absolute-form request target (for example `GET http://example.com/path HTTP/1.1`), the authority of `c.req.url` comes from the request target, not from the `Host` header, and the two are not checked against each other. This follows RFC 9112 §3.2.2, but it means the authority in `c.req.url` is client-supplied: do not trust it as your service's own authority when building absolute URLs, redirects, or signature inputs. Use your configured origin for those instead.
 
+## Duplicate request headers
+
+When a request has the same header more than once, for example `Authorization`, the values are joined with `", "`, as in the Fetch `Headers` standard. Node.js `req.headers` keeps only the first value for headers like `Authorization`. The original values are in `c.env.incoming.rawHeaders`.
+
 ## Middleware
 
 Most built-in middleware also works with Node.js.
@@ -223,7 +227,7 @@ Typically, you would run your app from the project's root directory (`my-hono-pr
 so you would need the following code to serve the `static` folder:
 
 ```ts
-app.use('/static/*', serveStatic({ root: './static' }))
+app.use('/static/*', serveStatic({ root: './' }))
 ```
 
 Notice that `root` here is not relative to `src/index.ts`, rather to `my-hono-project`.
@@ -240,7 +244,7 @@ If you restrict access to only some paths under `root` (for example, `/static/ad
 
 ```ts
 app.use('/static/*', authMiddleware)
-app.use('/static/*', serveStatic({ root: './static', allowPercentInPath: true }))
+app.use('/static/*', serveStatic({ root: './', allowPercentInPath: true }))
 ```
 
 #### `rewriteRequestPath`
